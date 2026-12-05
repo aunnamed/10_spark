@@ -192,6 +192,7 @@
 
     resetResults();
     runBtn.disabled = true;
+    showProgress();
     runBtn.textContent = '比对中…';
     showStatus('正在比对，请稍候…');
     try {
@@ -226,6 +227,7 @@
       resetResults();
       showStatus(error.message, true);
     } finally {
+      hideProgress();
       runBtn.textContent = '开始比对';
       updateButton();
     }

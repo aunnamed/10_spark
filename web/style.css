@@ -1,3 +1,26 @@
+.page-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: transparent;
+  overflow: hidden;
+  z-index: 1000;
+}
+.page-progress-bar {
+  height: 100%;
+  width: 35%;
+  background: var(--accent);
+  transform: translateX(-100%);
+  animation: page-progress 1.2s ease-in-out infinite;
+}
+.page-progress.active .page-progress-bar { animation-play-state: running; }
+@keyframes page-progress {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
 :root {
   --bg: #f4f5f7;
   --panel: #ffffff;

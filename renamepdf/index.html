@@ -134,6 +134,7 @@
     openFolderToken = '';
     $('folderRow').hidden = true;
     runBtn.disabled = true;
+    showProgress();
     runBtn.textContent = '处理中…';
     showStatus('正在读取 PDF 文字，请稍候…');
     try {
@@ -147,6 +148,7 @@
     } catch (error) {
       showStatus(error.message, true);
     } finally {
+      hideProgress();
       runBtn.textContent = '开始重命名';
       updateButton();
     }

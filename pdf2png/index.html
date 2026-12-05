@@ -139,6 +139,7 @@
   </section>
 </main>
 
+<script src="/assets/complete.js"></script>
 <script>
   const pdfPath = document.getElementById('pdfPath');
   const browseBtn = document.getElementById('browseBtn');
@@ -199,6 +200,7 @@
       return;
     }
     setBusy(true);
+    showProgress();
     showStatus('正在转换，请稍候…');
     try {
       await convertLocal(dpi);
@@ -207,6 +209,7 @@
       showStatus(error.message, true);
     } finally {
       setBusy(false);
+      hideProgress();
     }
   });
 

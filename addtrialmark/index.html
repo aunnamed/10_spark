@@ -121,6 +121,7 @@
     openFolderToken = '';
     $('folderRow').hidden = true;
     runBtn.disabled = true;
+    showProgress();
     runBtn.textContent = '处理中…';
     showStatus('正在处理 PDF，请稍候…');
     try {
@@ -142,6 +143,7 @@
     } catch (error) {
       showStatus(error.message, true);
     } finally {
+      hideProgress();
       runBtn.textContent = '添加印章';
       updateButton();
     }

@@ -23,6 +23,30 @@ async function openFolder(token) {
   await postJson('/api/open-folder', { token });
 }
 
+let progressEl = null;
+
+function ensureProgress() {
+  if (progressEl) return progressEl;
+  progressEl = document.createElement('div');
+  progressEl.className = 'page-progress';
+  progressEl.hidden = true;
+  progressEl.innerHTML = '<div class="page-progress-bar"></div>';
+  document.body.appendChild(progressEl);
+  return progressEl;
+}
+
+function showProgress() {
+  const el = ensureProgress();
+  el.hidden = false;
+  el.classList.add('active');
+}
+
+function hideProgress() {
+  if (!progressEl) return;
+  progressEl.classList.remove('active');
+  progressEl.hidden = true;
+}
+
 function attachComplete(input, kind) {
   const wrap = input.closest('.path-wrap');
   if (!wrap) return;

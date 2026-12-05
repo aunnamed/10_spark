@@ -109,6 +109,7 @@
     openFolderToken = '';
     $('folderRow').hidden = true;
     runBtn.disabled = true;
+    showProgress();
     runBtn.textContent = '生成中…';
     showStatus('正在展开 BOM，请稍候…');
     try {
@@ -131,6 +132,7 @@
     } catch (error) {
       showStatus(error.message, true);
     } finally {
+      hideProgress();
       runBtn.textContent = '生成 BOM';
       updateButton();
     }
