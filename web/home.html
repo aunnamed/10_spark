@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图纸处理工具集</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">图纸处理工具集<span class="version" id="siteVersion"></span></div>
+  </div>
+</header>
+
+<main>
+  <header class="hero">
+    <h1 id="siteTitle">图纸处理工具集</h1>
+  </header>
+
+  <section class="banner" id="updateBanner" hidden>
+    <div>
+      <strong id="updateTitle">发现新版本</strong>
+      <div class="detail" id="updateDetail"></div>
+      <p class="status" id="updateStatus" hidden></p>
+    </div>
+    <div class="actions">
+      <button class="btn" id="updateBtn" type="button">立即更新</button>
+      <button class="btn secondary" id="dismissBtn" type="button">稍后</button>
+    </div>
+  </section>
+
+  <section class="cards" id="cards" aria-live="polite"></section>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+
+  async function init() {
+    try {
+      const response = await fetch('/api/modules', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || `加载失败（${response.status}）`);
+      }
+      const title = data.site_title || '图纸处理工具集';
+      document.title = title;
+      $('siteTitle').textContent = title;
+      $('siteVersion').textContent = data.version ? `v${data.version}` : '';
+      renderModules(data.modules || []);
+    } catch (error) {
+      const box = $('cards');
+      box.replaceChildren(messageBox(`无法加载功能列表：${error.message}`));
+    }
+    checkUpdate();
+  }
+
+  function messageBox(text) {
+    const p = document.createElement('p');
+    p.className = 'status error';
+    p.textContent = text;
+    return p;
+  }
+
+  function badgeText(name) {
+    const ascii = (String(name).match(/^[A-Za-z0-9]+/) || [''])[0];
+    if (ascii.length >= 2) return ascii.slice(0, 4).toUpperCase();
+    return String(name).slice(0, 2);
+  }
+
+  function renderModules(modules) {
+    const box = $('cards');
+    box.replaceChildren();
+    if (!modules.length) {
+      box.appendChild(messageBox('config.json 中还没有启用的功能模块。'));
+      return;
+    }
+    modules.forEach((module) => {
+      const card = document.createElement('a');
+      card.className = 'module-card';
+      card.href = module.url;
+
+      const head = document.createElement('div');
+      head.className = 'module-head';
+      const badge = document.createElement('span');
+      badge.className = 'module-badge';
+      badge.textContent = badgeText(module.name);
+      const title = document.createElement('h3');
+      title.textContent = module.name;
+      head.append(badge, title);
+
+      const desc = document.createElement('p');
+      desc.textContent = module.description || '';
+
+      const foot = document.createElement('div');
+      foot.className = 'module-foot';
+      const version = document.createElement('span');
+      version.className = 'chip';
+      version.textContent = module.version ? `v${module.version}` : '';
+      const open = document.createElement('span');
+      open.className = 'open';
+      open.textContent = '打开 →';
+      foot.append(version, open);
+
+      card.append(head, desc, foot);
+      box.appendChild(card);
+    });
+  }
+
+  async function checkUpdate() {
+    try {
+      const response = await fetch('/api/update/check', { cache: 'no-store' });
+      const data = await response.json();
+      if (!data.ok || !data.enabled || !data.has_update) {
+        return;
+      }
+      showUpdate(data);
+    } catch (error) {
+      // 更新检查失败不影响本机功能，静默处理
+    }
+  }
+
+  function showUpdate(data) {
+    $('updateTitle').textContent =
+      `发现新版本 v${data.remote_version}（当前 v${data.local_version}）`;
+
+    const detail = $('updateDetail');
+    detail.replaceChildren();
+    const notes = [];
+
+    if (data.local_version !== data.remote_version) {
+      notes.push(`主程序：v${data.local_version} → v${data.remote_version}`);
+    }
+    (data.changes || []).forEach((item) => {
+      notes.push(`${item.name}：${item.local} → ${item.remote}`);
+    });
+    if ((data.removed || []).length) {
+      notes.push(`更新源已移除模块：${data.removed.join('、')}`);
+    }
+
+    if (notes.length) {
+      const intro = document.createElement('div');
+      intro.textContent = '本次更新内容：';
+      const list = document.createElement('ul');
+      notes.forEach((note) => {
+        const li = document.createElement('li');
+        li.textContent = note;
+        list.appendChild(li);
+      });
+      detail.append(intro, list);
+    } else {
+      detail.textContent = '更新源上的配置文件有更新。';
+    }
+
+    $('updateBanner').hidden = false;
+    $('updateBtn').hidden = false;
+    $('dismissBtn').hidden = false;
+    $('updateStatus').hidden = true;
+  }
+
+  $('dismissBtn').addEventListener('click', () => {
+    $('updateBanner').hidden = true;
+  });
+
+  $('updateBtn').addEventListener('click', async () => {
+    const button = $('updateBtn');
+    const status = $('updateStatus');
+    button.disabled = true;
+    button.textContent = '正在更新…';
+    status.hidden = false;
+    status.className = 'status';
+    status.textContent = '正在从更新源读取配置文件和脚本…';
+    try {
+      const response = await fetch('/api/update/apply', { method: 'POST' });
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || `更新失败（${response.status}）`);
+      }
+      status.className = 'status ok';
+      status.textContent =
+        `更新完成，已同步 ${data.files.length} 个文件（更新源版本 v${data.remote_version}）。` +
+        '请关闭命令行窗口后重新运行 python server.py，新版本才会生效。';
+      $('updateTitle').textContent = '更新完成';
+      button.hidden = true;
+      $('dismissBtn').hidden = true;
+    } catch (error) {
+      status.className = 'status error';
+      status.textContent = error.message;
+      button.disabled = false;
+      button.textContent = '重新尝试';
+    }
+  });
+
+  init();
+</script>
+</body>
+</html>

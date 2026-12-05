@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 差异比对 · 图纸处理工具集</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">PDF 差异比对<span class="version">diffpdf</span></div>
+    <a class="back" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main>
+  <header>
+    <h1>PDF 差异比对</h1>
+  </header>
+
+  <section class="panel">
+    <div class="tabs" role="tablist">
+      <button class="tab active" type="button" data-pane="pair">PDF/目录</button>
+      <button class="tab" type="button" data-pane="csv">CSV</button>
+    </div>
+
+    <div id="pane-pair">
+      <div class="path-pair">
+        <div class="path-row">
+          <div class="path-wrap">
+            <input class="text-input" id="left" type="text"
+                   placeholder="旧版 PDF 或文件夹。例如 D:\图纸\旧版"
+                   autocomplete="off" spellcheck="false">
+          </div>
+          <button class="btn secondary" id="leftPdfBtn" type="button">PDF</button>
+          <button class="btn secondary" id="leftDirBtn" type="button">文件夹</button>
+        </div>
+        <span class="path-swap" aria-hidden="true">⇄</span>
+        <div class="path-row">
+          <div class="path-wrap">
+            <input class="text-input" id="right" type="text"
+                   placeholder="新版 PDF 或文件夹。例如 D:\图纸\新版"
+                   autocomplete="off" spellcheck="false">
+          </div>
+          <button class="btn secondary" id="rightPdfBtn" type="button">PDF</button>
+          <button class="btn secondary" id="rightDirBtn" type="button">文件夹</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="pane-csv" hidden>
+      <div class="path-row">
+        <div class="path-wrap">
+          <input class="text-input" id="csv" type="text"
+                 placeholder="批量清单 CSV（首行两个目录名，其后每行一对文件名）。例如 D:\图纸\pairs.csv"
+                 autocomplete="off" spellcheck="false">
+        </div>
+        <button class="btn secondary" id="csvBtn" type="button">浏览…</button>
+      </div>
+    </div>
+
+    <div class="actions right">
+      <button class="btn" id="runBtn" type="button" disabled>开始比对</button>
+    </div>
+    <p class="status" id="status" hidden></p>
+  </section>
+
+  <section id="results" hidden>
+    <div class="results-head">
+      <h2>比对结果</h2>
+      <span id="resultsMeta"></span>
+    </div>
+    <div class="actions right" style="margin-top:0">
+      <a class="btn" id="reportLink" href="#" target="_blank" rel="noopener" hidden>打开差异报告</a>
+    </div>
+    <div id="missingWrap" hidden>
+      <h3 id="missingTitle"></h3>
+      <div class="table-wrap">
+        <table class="plain">
+          <thead><tr><th>目录</th><th>文件名</th></tr></thead>
+          <tbody id="missingRows"></tbody>
+        </table>
+      </div>
+    </div>
+    <pre class="log" id="log" hidden></pre>
+  </section>
+</main>
+
+<script src="/assets/complete.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const status = $('status');
+  const results = $('results');
+  const runBtn = $('runBtn');
+  const log = $('log');
+  let mode = 'pair';
+
+  document.querySelectorAll('.tabs .tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      mode = tab.dataset.pane;
+      document.querySelectorAll('.tabs .tab').forEach((item) => {
+        item.classList.toggle('active', item === tab);
+      });
+      $('pane-pair').hidden = mode !== 'pair';
+      $('pane-csv').hidden = mode !== 'csv';
+      hideStatus();
+      updateButton();
+    });
+  });
+
+  function updateButton() {
+    const ready = mode === 'pair'
+      ? $('left').value.trim() && $('right').value.trim()
+      : $('csv').value.trim();
+    runBtn.disabled = !ready;
+  }
+
+  function resetResults() {
+    results.hidden = true;
+    $('resultsMeta').textContent = '';
+    const link = $('reportLink');
+    link.href = '#';
+    link.hidden = true;
+    $('missingWrap').hidden = true;
+    $('missingRows').replaceChildren();
+    log.textContent = '';
+    log.hidden = true;
+  }
+
+  function renderMissing(items) {
+    const rows = $('missingRows');
+    rows.replaceChildren();
+    $('missingWrap').hidden = !items.length;
+    if (!items.length) return;
+    $('missingTitle').textContent = `未找到文件（${items.length} 个）`;
+    items.forEach((item) => {
+      const tr = document.createElement('tr');
+      const dir = document.createElement('td');
+      const file = document.createElement('td');
+      dir.textContent = item.dir || '';
+      file.textContent = item.file || '';
+      tr.append(dir, file);
+      rows.appendChild(tr);
+    });
+  }
+
+  ['left', 'right', 'csv'].forEach((id) => $(id).addEventListener('input', updateButton));
+
+  async function choose(targetId, kind, filetypes, title) {
+    try {
+      const path = await pickPath({
+        kind,
+        title,
+        filetypes,
+        start: $(targetId).value,
+      });
+      if (path) $(targetId).value = path;
+      hideStatus();
+      updateButton();
+    } catch (error) {
+      showStatus(error.message, true);
+    }
+  }
+
+  const PDF_TYPES = [['PDF 文件', '*.pdf'], ['所有文件', '*.*']];
+  const CSV_TYPES = [['CSV 文件', '*.csv'], ['所有文件', '*.*']];
+
+  $('leftPdfBtn').addEventListener('click', () => choose('left', 'file', PDF_TYPES, '选择左侧 PDF 文件'));
+  $('leftDirBtn').addEventListener('click', () => choose('left', 'dir', PDF_TYPES, '选择左侧文件夹'));
+  $('rightPdfBtn').addEventListener('click', () => choose('right', 'file', PDF_TYPES, '选择右侧 PDF 文件'));
+  $('rightDirBtn').addEventListener('click', () => choose('right', 'dir', PDF_TYPES, '选择右侧文件夹'));
+  $('csvBtn').addEventListener('click', () => choose('csv', 'file', CSV_TYPES, '选择 CSV 批量清单'));
+
+  attachComplete($('left'), 'pdf');
+  attachComplete($('right'), 'pdf');
+  attachComplete($('csv'), 'csv');
+
+  runBtn.addEventListener('click', async () => {
+    let destDir = '';
+    try {
+      destDir = await pickPath({
+        kind: 'dir',
+        title: '选择报告保存位置',
+        start: mode === 'pair' ? $('left').value : $('csv').value,
+      });
+    } catch (error) {
+      showStatus(error.message, true);
+      return;
+    }
+    if (!destDir) return;
+
+    resetResults();
+    runBtn.disabled = true;
+    runBtn.textContent = '比对中…';
+    showStatus('正在比对，请稍候…');
+    try {
+      const body = mode === 'csv'
+        ? { mode: 'csv', csv: $('csv').value, dest_dir: destDir }
+        : { mode: 'pair', left: $('left').value, right: $('right').value, dest_dir: destDir };
+      const data = await postJson('api/run', body);
+
+      const summary = (data.code === 0 || data.code === 1) ? data.summary : null;
+      const meta = summary
+        ? [`共比对 ${summary.total_pages} 页`, `其中 ${summary.diff_pages} 页有差异`]
+        : [];
+      meta.push(`耗时 ${data.elapsed} 秒`);
+      $('resultsMeta').textContent = meta.join(' · ');
+      renderMissing(summary ? summary.missing || [] : []);
+
+      const link = $('reportLink');
+      if (summary && data.report_url) {
+        link.href = data.report_url;
+        link.hidden = false;
+      } else {
+        link.hidden = true;
+      }
+      log.textContent = data.log || '';
+      log.hidden = data.code !== 2;
+      results.hidden = false;
+
+      if (data.code === 0) showStatus('比对完成：两侧没有差异。', false);
+      else if (data.code === 1) showStatus('比对完成：发现差异，请打开报告查看。', false);
+      else showStatus('比对出错，请查看下方输出。', true);
+    } catch (error) {
+      resetResults();
+      showStatus(error.message, true);
+    } finally {
+      runBtn.textContent = '开始比对';
+      updateButton();
+    }
+  });
+
+  function showStatus(message, isError = false) {
+    status.textContent = message;
+    status.hidden = false;
+    status.classList.toggle('error', isError);
+    status.classList.toggle('ok', !isError);
+  }
+
+  function hideStatus() {
+    status.hidden = true;
+    status.classList.remove('error');
+    status.classList.remove('ok');
+  }
+</script>
+</body>
+</html>

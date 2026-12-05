@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 转 PNG · 图纸处理工具集</title>
+<link rel="stylesheet" href="/assets/style.css">
+<style>
+  .actions.right { justify-content: flex-end; }
+  .convert-actions { align-items: flex-end; }
+  .convert-actions .text-input,
+  .convert-actions .btn {
+    height: 42px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .result-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px 20px;
+    flex-wrap: wrap;
+    margin: 0 0 16px;
+    padding: 14px 16px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .toolbar-left { display: flex; align-items: center; gap: 14px; }
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    justify-content: flex-end;
+    min-width: 280px;
+  }
+
+  .path-wrap { position: relative; flex: 1; min-width: 0; }
+  .complete-list {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    max-height: 260px;
+    overflow: auto;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgb(16 24 40 / 12%);
+    z-index: 50;
+  }
+  .complete-list .item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    font-size: 13.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .complete-list .item > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .complete-list .item:hover, .complete-list .item.active { background: var(--accent-soft); }
+  .complete-list .tag {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--muted);
+    background: #eef1f5;
+    border-radius: 4px;
+    padding: 1px 6px;
+  }
+
+  .card figcaption .pick {
+    flex: 0 0 auto;
+    width: 15px;
+    height: 15px;
+    accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">PDF 转 PNG<span class="version">pdf2png</span></div>
+    <a class="back" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main>
+  <header>
+    <h1>PDF 转 PNG</h1>
+  </header>
+
+  <section class="panel">
+    <div class="path-row">
+      <div class="path-wrap">
+        <input class="text-input" id="pdfPath" type="text"
+               placeholder="PDF文件路径。例如 D:\下载\package_drawing.pdf" autocomplete="off" spellcheck="false">
+      </div>
+      <button class="btn secondary" id="browseBtn" type="button">浏览…</button>
+    </div>
+
+    <div class="actions right convert-actions">
+      <label class="field" for="dpi" style="margin:0">
+        <span>分辨率</span>
+        <span style="display:flex;align-items:center;gap:8px">
+          <input class="text-input" id="dpi" type="number" min="1" max="1200" step="1"
+                 value="144" style="width:110px">
+          <span class="hint" style="margin:0">DPI</span>
+        </span>
+      </label>
+      <button class="btn" id="convertBtn" type="button" disabled>转换为 PNG</button>
+    </div>
+    <p class="status" id="status" hidden></p>
+  </section>
+
+  <section id="results" hidden>
+    <div class="results-head">
+      <h2 id="resultsTitle">处理结果</h2>
+      <span id="resultsMeta"></span>
+    </div>
+
+    <div class="result-toolbar">
+      <div class="toolbar-left">
+        <label class="check"><input type="checkbox" id="selectAll"> 全选</label>
+        <span class="hint" id="selectedInfo" style="margin:0">已选 0 项</span>
+      </div>
+      <div class="toolbar-right">
+        <button class="btn" id="downloadBtn" type="button" disabled>保存选中图片</button>
+      </div>
+    </div>
+
+    <div class="grid" id="grid"></div>
+    <p class="status" id="downloadStatus" hidden></p>
+  </section>
+</main>
+
+<script>
+  const pdfPath = document.getElementById('pdfPath');
+  const browseBtn = document.getElementById('browseBtn');
+  const dpiInput = document.getElementById('dpi');
+  const convertBtn = document.getElementById('convertBtn');
+  const status = document.getElementById('status');
+  const results = document.getElementById('results');
+  const resultsTitle = document.getElementById('resultsTitle');
+  const resultsMeta = document.getElementById('resultsMeta');
+  const grid = document.getElementById('grid');
+  const selectAll = document.getElementById('selectAll');
+  const selectedInfo = document.getElementById('selectedInfo');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const downloadStatus = document.getElementById('downloadStatus');
+
+  pdfPath.addEventListener('input', updateButton);
+
+  browseBtn.addEventListener('click', async () => {
+    browseBtn.disabled = true;
+    showStatus('请在弹出的窗口中选择 PDF 文件…');
+    try {
+      const path = await pickPath({
+        kind: 'file',
+        title: '选择 PDF 文件',
+        filetypes: [['PDF 文件', '*.pdf'], ['所有文件', '*.*']],
+      });
+      if (path) pdfPath.value = path;
+      hideStatus();
+      updateButton();
+    } catch (error) {
+      showStatus(error.message, true);
+    } finally {
+      browseBtn.disabled = false;
+    }
+  });
+
+  async function pickPath(options) {
+    const response = await fetch('/api/browse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options),
+    });
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) {
+      throw new Error(payload.error || `请求失败（${response.status}）`);
+    }
+    return payload.path || '';
+  }
+
+  function updateButton() {
+    convertBtn.disabled = !pdfPath.value.trim();
+  }
+
+  convertBtn.addEventListener('click', async () => {
+    const dpi = Number(dpiInput.value);
+    if (!Number.isInteger(dpi) || dpi < 1 || dpi > 1200) {
+      showStatus('DPI 必须是 1 到 1200 之间的整数。', true);
+      return;
+    }
+    setBusy(true);
+    showStatus('正在转换，请稍候…');
+    try {
+      await convertLocal(dpi);
+      hideStatus();
+    } catch (error) {
+      showStatus(error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  async function convertLocal(dpi) {
+    const path = pdfPath.value.trim();
+    const payload = await postJson(`/m/pdf2png/api/convert-path?dpi=${dpi}`, { path });
+    renderResults(payload, `${path} · ${dpi} DPI`);
+  }
+
+  async function postJson(url, body) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) {
+      throw new Error(payload.error || `请求失败（${response.status}）`);
+    }
+    return payload;
+  }
+
+  function renderResults(payload, sourceLabel) {
+    grid.replaceChildren();
+    payload.outputs.forEach((output) => grid.appendChild(makeCard(output)));
+    resultsTitle.textContent = `已转换 ${payload.count} 页`;
+    resultsMeta.textContent = sourceLabel;
+    selectAll.checked = false;
+    selectAll.indeterminate = false;
+    downloadStatus.hidden = true;
+    refreshSelection();
+    results.hidden = false;
+  }
+
+  function makeCard(output) {
+    const card = document.createElement('figure');
+    card.className = 'card';
+    card.dataset.url = output.url;
+    card.dataset.name = output.name;
+
+    const thumb = document.createElement('a');
+    thumb.className = 'thumb';
+    thumb.href = output.url;
+    thumb.target = '_blank';
+    thumb.rel = 'noopener';
+    const img = new Image();
+    img.src = output.url;
+    img.alt = `第 ${output.page} 页`;
+    img.loading = 'lazy';
+    thumb.appendChild(img);
+
+    const caption = document.createElement('figcaption');
+    const pick = document.createElement('input');
+    pick.type = 'checkbox';
+    pick.className = 'pick';
+    pick.title = '选择此图片';
+    pick.addEventListener('change', refreshSelection);
+
+    const meta = document.createElement('span');
+    meta.textContent = `${output.name} · ${output.width}×${output.height}`;
+    meta.title = output.name;
+
+    const download = document.createElement('a');
+    download.className = 'download';
+    download.href = output.url;
+    download.download = output.name;
+    download.textContent = '下载';
+
+    caption.append(pick, meta, download);
+    card.append(thumb, caption);
+    return card;
+  }
+
+  function allCards() {
+    return Array.from(grid.querySelectorAll('.card'));
+  }
+
+  function selectedCards() {
+    return allCards().filter((card) => card.querySelector('.pick').checked);
+  }
+
+  function refreshSelection() {
+    const cards = allCards();
+    const selected = selectedCards();
+    selectedInfo.textContent = `已选 ${selected.length} 项`;
+    downloadBtn.disabled = !selected.length;
+    selectAll.checked = cards.length > 0 && selected.length === cards.length;
+    selectAll.indeterminate = selected.length > 0 && selected.length < cards.length;
+  }
+
+  selectAll.addEventListener('change', () => {
+    allCards().forEach((card) => {
+      card.querySelector('.pick').checked = selectAll.checked;
+    });
+    refreshSelection();
+  });
+
+  downloadBtn.addEventListener('click', async () => {
+    const selected = selectedCards();
+    if (!selected.length) {
+      showDownloadStatus('请先勾选要保存的图片。', true);
+      return;
+    }
+    downloadBtn.disabled = true;
+    downloadBtn.textContent = '选择保存目录…';
+    try {
+      // 弹出系统目录选择框，取消则中止保存
+      const destDir = await pickPath({ kind: 'dir', title: '选择 PNG 保存目录' });
+      if (!destDir) {
+        downloadStatus.hidden = true;
+        return;
+      }
+      downloadBtn.textContent = '保存中…';
+      const payload = await postJson('/m/pdf2png/api/download', {
+        urls: selected.map((card) => card.dataset.url),
+        dest_dir: destDir,
+      });
+      let message = `已保存 ${payload.saved.length} 个文件到 ${payload.dest_dir}`;
+      if (payload.skipped && payload.skipped.length) {
+        message += `；${payload.skipped.length} 个文件已失效被跳过`;
+      }
+      showDownloadStatus(message, false);
+    } catch (error) {
+      showDownloadStatus(error.message, true);
+    } finally {
+      downloadBtn.textContent = '保存选中图片';
+      refreshSelection();
+    }
+  });
+
+  // ---- 路径自动补全 ----
+  function attachComplete(input, kind) {
+    const wrap = input.closest('.path-wrap');
+    let list = null;
+    let items = [];
+    let activeIndex = -1;
+    let timer = null;
+    let suppress = false;
+
+    function close() {
+      if (list) list.remove();
+      list = null;
+      items = [];
+      activeIndex = -1;
+    }
+
+    function schedule() {
+      clearTimeout(timer);
+      timer = setTimeout(query, 200);
+    }
+
+    async function query() {
+      const value = input.value;
+      try {
+        const payload = await postJson('/api/fs/complete', { path: value, kind });
+        if (input.value !== value) return;  // 输入已变化，放弃旧结果
+        render(payload.items || []);
+      } catch (error) {
+        close();
+      }
+    }
+
+    function render(nextItems) {
+      close();
+      if (!nextItems.length || document.activeElement !== input) return;
+      items = nextItems;
+      list = document.createElement('div');
+      list.className = 'complete-list';
+      items.forEach((item, index) => {
+        const row = document.createElement('div');
+        row.className = 'item';
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.textContent = item.is_dir ? '目录' : 'PDF';
+        const text = document.createElement('span');
+        text.textContent = item.name;
+        row.append(tag, text);
+        row.addEventListener('mousedown', (event) => {
+          event.preventDefault();  // 避免输入框失焦
+          choose(index);
+        });
+        list.appendChild(row);
+      });
+      wrap.appendChild(list);
+    }
+
+    function highlight() {
+      if (!list) return;
+      list.querySelectorAll('.item').forEach((row, index) => {
+        row.classList.toggle('active', index === activeIndex);
+        if (index === activeIndex) row.scrollIntoView({ block: 'nearest' });
+      });
+    }
+
+    function choose(index) {
+      const item = items[index];
+      if (!item) return;
+      suppress = true;
+      input.value = item.path;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      close();
+      if (item.is_dir) {
+        input.focus();
+        schedule();  // 目录：继续补全下一级
+      }
+    }
+
+    input.addEventListener('input', () => {
+      if (suppress) {
+        suppress = false;
+        return;
+      }
+      schedule();
+    });
+
+    input.addEventListener('keydown', (event) => {
+      if (!list) return;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        activeIndex = (activeIndex + step + items.length) % items.length;
+        highlight();
+      } else if (event.key === 'Enter') {
+        if (items.length) {
+          event.preventDefault();
+          choose(activeIndex >= 0 ? activeIndex : 0);
+        }
+      } else if (event.key === 'Escape') {
+        close();
+      }
+    });
+
+    input.addEventListener('blur', () => {
+      setTimeout(close, 150);
+    });
+  }
+
+  attachComplete(pdfPath, 'pdf');
+
+  function setBusy(busy) {
+    convertBtn.textContent = busy ? '转换中…' : '转换为 PNG';
+    if (busy) convertBtn.disabled = true;
+    else updateButton();
+    pdfPath.disabled = busy;
+    browseBtn.disabled = busy;
+  }
+
+  function showStatus(message, isError = false) {
+    status.textContent = message;
+    status.hidden = false;
+    status.classList.toggle('error', isError);
+  }
+
+  function hideStatus() {
+    status.hidden = true;
+    status.classList.remove('error');
+  }
+
+  function showDownloadStatus(message, isError = false) {
+    downloadStatus.textContent = message;
+    downloadStatus.hidden = false;
+    downloadStatus.classList.toggle('error', isError);
+    downloadStatus.classList.toggle('ok', !isError);
+  }
+</script>
+</body>
+</html>

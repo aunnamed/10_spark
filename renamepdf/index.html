@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 图纸批量重命名 · 图纸处理工具集</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">PDF 图纸批量重命名<span class="version">renamepdf</span></div>
+    <a class="back" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main>
+  <header>
+    <h1>PDF 图纸批量重命名</h1>
+  </header>
+
+  <section class="panel">
+    <div class="path-row">
+      <div class="path-wrap">
+        <input class="text-input" id="path" type="text"
+               placeholder="PDF 文件或文件夹。例如 E:\图纸\零件图.pdf"
+               autocomplete="off" spellcheck="false">
+      </div>
+      <button class="btn secondary" id="browsePdfBtn" type="button">PDF</button>
+      <button class="btn secondary" id="browseDirBtn" type="button">文件夹</button>
+    </div>
+
+    <div class="actions right">
+      <label class="switch">
+        <input type="checkbox" id="reverse">
+        <span class="track"></span>
+        <span>反向操作（删除前后缀）</span>
+      </label>
+      <button class="btn" id="runBtn" type="button" disabled>开始重命名</button>
+    </div>
+    <p class="status" id="status" hidden></p>
+  </section>
+
+  <section id="results" hidden>
+    <div class="results-head">
+      <h2>处理结果</h2>
+      <span id="resultsMeta"></span>
+    </div>
+    <div class="actions right" id="folderRow" style="margin-top:0" hidden>
+      <button class="btn" id="openFolderBtn" type="button">打开处理后文件所在文件夹</button>
+    </div>
+    <div class="table-wrap">
+      <table class="plain">
+        <thead><tr><th>原文件名</th><th>新文件名 / 结果</th><th>说明</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <pre class="log" id="log" hidden></pre>
+  </section>
+</main>
+
+<script src="/assets/complete.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const input = $('path');
+  const status = $('status');
+  const results = $('results');
+  const rows = $('rows');
+  const runBtn = $('runBtn');
+  const reverse = $('reverse');
+  let openFolderToken = '';
+
+  function updateButton() {
+    runBtn.disabled = !input.value.trim();
+    runBtn.classList.toggle('danger', reverse.checked);
+    if (runBtn.textContent !== '处理中…') {
+      runBtn.textContent = reverse.checked ? '删除前后缀' : '开始重命名';
+    }
+  }
+
+  input.addEventListener('input', updateButton);
+  reverse.addEventListener('change', updateButton);
+  attachComplete(input, 'pdf');
+
+  async function pickInto(kind, title, filetypes) {
+    try {
+      const path = await pickPath({ kind, title, filetypes, start: input.value });
+      if (path) input.value = path;
+      hideStatus();
+      updateButton();
+    } catch (error) {
+      showStatus(error.message, true);
+    }
+  }
+
+  $('browsePdfBtn').addEventListener('click', () =>
+    pickInto('file', '选择 PDF 文件', [['PDF 文件', '*.pdf'], ['所有文件', '*.*']]));
+  $('browseDirBtn').addEventListener('click', () =>
+    pickInto('dir', '选择文件夹'));
+
+  const STATUS_TEXT = {
+    renamed: ['已重命名', 'ok'],
+    skipped: ['已跳过', 'bad'],
+    failed: ['失败', 'bad'],
+    unchanged: ['无需改动', ''],
+  };
+
+  $('openFolderBtn').addEventListener('click', async () => {
+    const button = $('openFolderBtn');
+    button.disabled = true;
+    try {
+      await openFolder(openFolderToken);
+    } catch (error) {
+      showStatus(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  runBtn.addEventListener('click', async () => {
+    let destDir = '';
+    try {
+      destDir = await pickPath({
+        kind: 'dir',
+        title: '选择保存位置',
+        start: input.value,
+      });
+    } catch (error) {
+      showStatus(error.message, true);
+      return;
+    }
+    if (!destDir) return;
+
+    openFolderToken = '';
+    $('folderRow').hidden = true;
+    runBtn.disabled = true;
+    runBtn.textContent = '处理中…';
+    showStatus('正在读取 PDF 文字，请稍候…');
+    try {
+      const data = await postJson('api/run', {
+        path: input.value,
+        dest_dir: destDir,
+        reverse: reverse.checked,
+      });
+      render(data);
+      showStatus('处理完成。', false);
+    } catch (error) {
+      showStatus(error.message, true);
+    } finally {
+      runBtn.textContent = '开始重命名';
+      updateButton();
+    }
+  });
+
+  function render(data) {
+    rows.replaceChildren();
+    const counts = data.counts || {};
+    (data.records || []).forEach((record) => {
+      const tr = document.createElement('tr');
+      const oldCell = document.createElement('td');
+      oldCell.textContent = record.old;
+
+      const newCell = document.createElement('td');
+      const label = STATUS_TEXT[record.status] || [record.status, ''];
+      if (record.status === 'renamed' && record.new) {
+        newCell.textContent = record.new;
+      } else {
+        const chip = document.createElement('span');
+        chip.className = `chip ${label[1]}`;
+        chip.textContent = label[0];
+        newCell.appendChild(chip);
+      }
+
+      const noteCell = document.createElement('td');
+      if (record.status === 'skipped') noteCell.textContent = 'prefix 与 suffix 均为空';
+      else if (record.status === 'failed') noteCell.textContent = record.reason || '';
+      else if (record.status === 'unchanged') noteCell.textContent = '文件名没有变化';
+      else if (record.status === 'renamed') {
+        const chip = document.createElement('span');
+        chip.className = 'chip ok';
+        chip.textContent = '已改名';
+        noteCell.appendChild(chip);
+      }
+
+      tr.append(oldCell, newCell, noteCell);
+      rows.appendChild(tr);
+    });
+
+    const parts = [];
+    if (counts.renamed) parts.push(`已改名 ${counts.renamed}`);
+    if (counts.skipped) parts.push(`跳过 ${counts.skipped}`);
+    if (counts.failed) parts.push(`失败 ${counts.failed}`);
+    if (counts.unchanged) parts.push(`无需改动 ${counts.unchanged}`);
+    const summary = parts.join(' · ') || '没有可处理的内容';
+    $('resultsMeta').textContent = data.dest_dir ? `${summary} · ${data.dest_dir}` : summary;
+
+    const log = $('log');
+    if (data.log) {
+      log.textContent = data.log;
+      log.hidden = false;
+    } else {
+      log.hidden = true;
+    }
+    openFolderToken = data.open_folder_token || '';
+    $('folderRow').hidden = !openFolderToken;
+    results.hidden = false;
+  }
+
+  function showStatus(message, isError = false) {
+    status.textContent = message;
+    status.hidden = false;
+    status.classList.toggle('error', isError);
+    status.classList.toggle('ok', !isError);
+  }
+
+  function hideStatus() {
+    status.hidden = true;
+    status.classList.remove('error');
+    status.classList.remove('ok');
+  }
+</script>
+</body>
+</html>

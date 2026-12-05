@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Runtime output and temporary files
+temp/
+reports/
+.screenshots/
+
+# Archives and packaged files
+*.7z
+*.zip
+*.tar
+*.tar.gz
+*.skill
+
+# IDE
+.trae/
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# OS
+Thumbs.db

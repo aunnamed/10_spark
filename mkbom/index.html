@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOM 汇总 · 图纸处理工具集</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">BOM 汇总<span class="version">mkbom</span></div>
+    <a class="back" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main>
+  <header>
+    <h1>BOM 汇总</h1>
+  </header>
+
+  <section class="panel">
+    <div class="path-row">
+      <div class="path-wrap">
+        <input class="text-input" id="csvPath" type="text"
+               placeholder="顶层零件清单 CSV。例如 E:\BOM\A0001.csv"
+               autocomplete="off" spellcheck="false">
+      </div>
+      <button class="btn secondary" id="browseBtn" type="button">浏览…</button>
+    </div>
+
+    <div class="actions right">
+      <button class="btn" id="runBtn" type="button" disabled>生成 BOM</button>
+    </div>
+    <p class="status" id="status" hidden></p>
+  </section>
+
+  <section id="results" hidden>
+    <div class="results-head">
+      <h2>处理结果</h2>
+      <span id="resultsMeta"></span>
+    </div>
+    <div class="actions right" id="folderRow" style="margin-top:0" hidden>
+      <button class="btn" id="openFolderBtn" type="button">打开 BOM 文件夹</button>
+    </div>
+    <pre class="log" id="log" hidden></pre>
+  </section>
+</main>
+
+<script src="/assets/complete.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const input = $('csvPath');
+  const status = $('status');
+  const results = $('results');
+  const runBtn = $('runBtn');
+  const log = $('log');
+  let openFolderToken = '';
+
+  function updateButton() {
+    runBtn.disabled = !input.value.trim();
+  }
+
+  input.addEventListener('input', updateButton);
+  attachComplete(input, 'csv');
+
+  $('browseBtn').addEventListener('click', async () => {
+    try {
+      const path = await pickPath({
+        kind: 'file',
+        title: '选择顶层零件清单 CSV',
+        filetypes: [['CSV 文件', '*.csv'], ['所有文件', '*.*']],
+        start: input.value,
+      });
+      if (path) input.value = path;
+      hideStatus();
+      updateButton();
+    } catch (error) {
+      showStatus(error.message, true);
+    }
+  });
+
+  $('openFolderBtn').addEventListener('click', async () => {
+    const button = $('openFolderBtn');
+    button.disabled = true;
+    try {
+      await openFolder(openFolderToken);
+    } catch (error) {
+      showStatus(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  runBtn.addEventListener('click', async () => {
+    let destDir = '';
+    try {
+      destDir = await pickPath({
+        kind: 'dir',
+        title: '选择保存位置',
+        start: input.value,
+      });
+    } catch (error) {
+      showStatus(error.message, true);
+      return;
+    }
+    if (!destDir) return;
+
+    openFolderToken = '';
+    $('folderRow').hidden = true;
+    runBtn.disabled = true;
+    runBtn.textContent = '生成中…';
+    showStatus('正在展开 BOM，请稍候…');
+    try {
+      const data = await postJson('api/run', { csv_path: input.value, dest_dir: destDir });
+      $('resultsMeta').textContent = data.output_path || '';
+      const row = $('folderRow');
+      log.textContent = data.log || '';
+      openFolderToken = data.open_folder_token || '';
+      if (data.code === 0 && openFolderToken) {
+        row.hidden = false;
+        log.hidden = true;
+        showStatus('BOM 已生成。', false);
+      } else {
+        openFolderToken = '';
+        row.hidden = true;
+        log.hidden = false;
+        showStatus('生成失败，请查看下方输出。', true);
+      }
+      results.hidden = false;
+    } catch (error) {
+      showStatus(error.message, true);
+    } finally {
+      runBtn.textContent = '生成 BOM';
+      updateButton();
+    }
+  });
+
+  function showStatus(message, isError = false) {
+    status.textContent = message;
+    status.hidden = false;
+    status.classList.toggle('error', isError);
+    status.classList.toggle('ok', !isError);
+  }
+
+  function hideStatus() {
+    status.hidden = true;
+    status.classList.remove('error');
+    status.classList.remove('ok');
+  }
+</script>
+</body>
+</html>

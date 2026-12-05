@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 加盖试做印章 · 图纸处理工具集</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">PDF 图纸加盖试做印章<span class="version">addtrialmark</span></div>
+    <a class="back" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main>
+  <header>
+    <h1>PDF 图纸加盖试做印章</h1>
+  </header>
+
+  <section class="panel">
+    <div class="path-row">
+      <div class="path-wrap">
+        <input class="text-input" id="path" type="text"
+               placeholder="PDF 文件或文件夹。例如 E:\图纸\零件图.pdf"
+               autocomplete="off" spellcheck="false">
+      </div>
+      <button class="btn secondary" id="browsePdfBtn" type="button">PDF</button>
+      <button class="btn secondary" id="browseDirBtn" type="button">文件夹</button>
+    </div>
+
+    <div class="actions right">
+      <label class="switch">
+        <input type="checkbox" id="reverse">
+        <span class="track"></span>
+        <span>反向操作（删除印章）</span>
+      </label>
+      <button class="btn" id="runBtn" type="button" disabled>添加印章</button>
+    </div>
+    <p class="status" id="status" hidden></p>
+  </section>
+
+  <section id="results" hidden>
+    <div class="results-head">
+      <h2>处理结果</h2>
+      <span id="resultsMeta"></span>
+    </div>
+    <div class="actions right" id="folderRow" style="margin-top:0" hidden>
+      <button class="btn" id="openFolderBtn" type="button">打开处理后文件所在文件夹</button>
+    </div>
+    <pre class="log" id="log"></pre>
+  </section>
+</main>
+
+<script src="/assets/complete.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const input = $('path');
+  const status = $('status');
+  const results = $('results');
+  const runBtn = $('runBtn');
+  const log = $('log');
+  const reverse = $('reverse');
+  let openFolderToken = '';
+
+  function updateButton() {
+    runBtn.disabled = !input.value.trim();
+    runBtn.classList.toggle('danger', reverse.checked);
+    if (runBtn.textContent !== '处理中…') {
+      runBtn.textContent = reverse.checked ? '删除印章' : '添加印章';
+    }
+  }
+
+  input.addEventListener('input', updateButton);
+  reverse.addEventListener('change', updateButton);
+  attachComplete(input, 'pdf');
+
+  async function pickInto(kind, title, filetypes) {
+    try {
+      const path = await pickPath({ kind, title, filetypes, start: input.value });
+      if (path) input.value = path;
+      hideStatus();
+      updateButton();
+    } catch (error) {
+      showStatus(error.message, true);
+    }
+  }
+
+  $('browsePdfBtn').addEventListener('click', () =>
+    pickInto('file', '选择 PDF 文件', [['PDF 文件', '*.pdf'], ['所有文件', '*.*']]));
+  $('browseDirBtn').addEventListener('click', () =>
+    pickInto('dir', '选择文件夹'));
+
+  $('openFolderBtn').addEventListener('click', async () => {
+    const button = $('openFolderBtn');
+    button.disabled = true;
+    try {
+      await openFolder(openFolderToken);
+    } catch (error) {
+      showStatus(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  runBtn.addEventListener('click', async () => {
+    let destDir = '';
+    try {
+      destDir = await pickPath({
+        kind: 'dir',
+        title: '选择保存位置',
+        start: input.value,
+      });
+    } catch (error) {
+      showStatus(error.message, true);
+      return;
+    }
+    if (!destDir) return;
+
+    openFolderToken = '';
+    $('folderRow').hidden = true;
+    runBtn.disabled = true;
+    runBtn.textContent = '处理中…';
+    showStatus('正在处理 PDF，请稍候…');
+    try {
+      const data = await postJson('api/run', {
+        path: input.value,
+        dest_dir: destDir,
+        reverse: reverse.checked,
+      });
+      log.textContent = data.log || '处理完成。';
+      $('resultsMeta').textContent = `共 ${data.total} 个 PDF`;
+      openFolderToken = data.open_folder_token || '';
+      $('folderRow').hidden = !openFolderToken;
+      results.hidden = false;
+      if (data.errors && data.errors.length) {
+        showStatus(`处理完成，但有 ${data.errors.length} 个文件出错。`, true);
+      } else {
+        showStatus('处理完成。', false);
+      }
+    } catch (error) {
+      showStatus(error.message, true);
+    } finally {
+      runBtn.textContent = '添加印章';
+      updateButton();
+    }
+  });
+
+  function showStatus(message, isError = false) {
+    status.textContent = message;
+    status.hidden = false;
+    status.classList.toggle('error', isError);
+    status.classList.toggle('ok', !isError);
+  }
+
+  function hideStatus() {
+    status.hidden = true;
+    status.classList.remove('error');
+    status.classList.remove('ok');
+  }
+</script>
+</body>
+</html>
