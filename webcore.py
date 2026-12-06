@@ -7,9 +7,13 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import ctypes.wintypes
 import io
 import subprocess
+import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Iterator, Optional
@@ -53,8 +57,94 @@ def register_folder(path) -> str:
     return token
 
 
+_winapi_ready = False
+
+
+def _prepare_winapi() -> None:
+    """声明 64 位窗口句柄的参数类型，避免被 ctypes 当成 32 位整数截断。"""
+    global _winapi_ready
+    if _winapi_ready:
+        return
+    hwnd = ctypes.wintypes.HWND
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    user32.GetClassNameW.argtypes = [hwnd, ctypes.c_wchar_p, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    user32.GetForegroundWindow.restype = hwnd
+    user32.GetWindowThreadProcessId.argtypes = [hwnd, ctypes.POINTER(ctypes.wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = ctypes.wintypes.DWORD
+    user32.AttachThreadInput.argtypes = [ctypes.wintypes.DWORD, ctypes.wintypes.DWORD, ctypes.c_bool]
+    user32.AttachThreadInput.restype = ctypes.c_bool
+    user32.ShowWindow.argtypes = [hwnd, ctypes.c_int]
+    user32.ShowWindow.restype = ctypes.c_bool
+    user32.SetForegroundWindow.argtypes = [hwnd]
+    user32.SetForegroundWindow.restype = ctypes.c_bool
+    user32.BringWindowToTop.argtypes = [hwnd]
+    user32.BringWindowToTop.restype = ctypes.c_bool
+    kernel32.GetCurrentThreadId.restype = ctypes.wintypes.DWORD
+    _winapi_ready = True
+
+
+def _explorer_windows() -> set:
+    """枚举当前所有资源管理器窗口（CabinetWClass）的句柄。"""
+    _prepare_winapi()
+    user32 = ctypes.windll.user32
+    handles = set()
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+    def enum_proc(window, _lparam):
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(window, name, 64)
+        if name.value == "CabinetWClass":
+            handles.add(window)
+        return True
+
+    user32.EnumWindows(enum_proc, 0)
+    return handles
+
+
+def _bring_to_front(window) -> None:
+    """把窗口提到最前，绕过 Windows 的前台窗口锁定。"""
+    _prepare_winapi()
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    user32.ShowWindow(window, 9)  # SW_RESTORE：还原并激活
+    foreground = user32.GetForegroundWindow()
+    if foreground == window:
+        return
+    target_thread = 0
+    if foreground:
+        pid = ctypes.wintypes.DWORD()
+        target_thread = user32.GetWindowThreadProcessId(foreground, ctypes.byref(pid))
+    current_thread = kernel32.GetCurrentThreadId()
+    attached = False
+    try:
+        # 附加到当前前台窗口的输入队列后，系统才允许本进程切换前台窗口
+        if target_thread:
+            attached = bool(user32.AttachThreadInput(current_thread, target_thread, True))
+        user32.SetForegroundWindow(window)
+        user32.BringWindowToTop(window)
+    finally:
+        if attached:
+            user32.AttachThreadInput(current_thread, target_thread, False)
+
+
+def _watch_new_explorer_window(before: set, timeout: float = 3.0) -> None:
+    """等待 explorer 打开新窗口，然后把它激活到最前。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            created = _explorer_windows() - before
+        except OSError:
+            return
+        if created:
+            _bring_to_front(created.pop())
+            return
+        time.sleep(0.05)
+
+
 def open_folder(token: str) -> None:
-    """打开登记过的目录；浏览器不能直接提交任意路径。"""
+    """打开登记过的目录，并把新窗口激活到最前；浏览器不能直接提交任意路径。"""
     target = _folders.get(token)
     if target is None:
         raise ValueError("文件夹信息已失效，请重新执行操作。")
@@ -64,10 +154,18 @@ def open_folder(token: str) -> None:
         raise ValueError("文件夹不存在或已删除，请重新执行操作。") from exc
     if not target.is_dir():
         raise ValueError("目标不是文件夹，请重新执行操作。")
+    before = None
+    if sys.platform == "win32":
+        try:
+            before = _explorer_windows()
+        except OSError:
+            before = None
     try:
         subprocess.Popen(["explorer.exe", str(target)], shell=False)
     except OSError as exc:
         raise RuntimeError(f"无法打开文件夹：{exc}") from exc
+    if before is not None:
+        threading.Thread(target=_watch_new_explorer_window, args=(before,), daemon=True).start()
 
 
 def browse_dialog(kind: str = "file", title: str = "请选择",
