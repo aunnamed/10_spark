@@ -23,7 +23,7 @@ TEMP_ROOT.mkdir(parents=True, exist_ok=True)
 
 
 def _dpi_of(query: dict) -> int:
-    raw = (query.get("dpi") or ["144"])[0]
+    raw = (query.get("dpi") or ["300"])[0]
     try:
         dpi = int(raw)
     except (TypeError, ValueError):

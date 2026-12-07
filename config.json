@@ -27,7 +27,7 @@
       "id": "pdf2png",
       "name": "PDF 转 PNG",
       "description": "把 PDF 每一页渲染成 PNG 图片。",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "enabled": true,
       "entry": "pdf2png/pdf2png.py",
       "web": "pdf2png/web.py",

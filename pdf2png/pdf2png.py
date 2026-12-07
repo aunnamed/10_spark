@@ -55,8 +55,8 @@ def main(
     ],
     dpi: Annotated[
         int,
-        typer.Option("--dpi", min=1, help="Output resolution in DPI (default: 72)."),
-    ] = 72,
+        typer.Option("--dpi", min=1, help="Output resolution in DPI (default: 300)."),
+    ] = 300,
 ) -> None:
     pdf_to_png(pdf_file, dpi=dpi)
 
