@@ -460,8 +460,13 @@ class Handler(BaseHTTPRequestHandler):
             filetypes=filetypes,
             defaultextension=str(payload.get("defaultextension", "")),
             initialdir=start,
+            multiple=bool(payload.get("multiple", False)),
         )
-        self._json({"ok": True, "path": path})
+        if isinstance(path, list):
+            self._json({"ok": True, "paths": path,
+                        "path": path[0] if path else ""})
+        else:
+            self._json({"ok": True, "path": path})
 
     def _handle_open_folder(self) -> None:
         payload = self._read_json()

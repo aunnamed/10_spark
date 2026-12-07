@@ -31,6 +31,8 @@
     </div>
 
     <div class="actions right">
+      <label class="check"><input type="checkbox" id="usePrefix" checked> 前缀</label>
+      <label class="check"><input type="checkbox" id="useSuffix" checked> 后缀</label>
       <label class="switch">
         <input type="checkbox" id="reverse">
         <span class="track"></span>
@@ -68,35 +70,62 @@
   const rows = $('rows');
   const runBtn = $('runBtn');
   const reverse = $('reverse');
+  const usePrefix = $('usePrefix');
+  const useSuffix = $('useSuffix');
   let openFolderToken = '';
+  let selectedPaths = [];        // 多选得到的文件列表；手工输入时为空
 
   function updateButton() {
-    runBtn.disabled = !input.value.trim();
+    const hasSource = selectedPaths.length > 0 || Boolean(input.value.trim());
+    runBtn.disabled = !hasSource || !(usePrefix.checked || useSuffix.checked);
     runBtn.classList.toggle('danger', reverse.checked);
     if (runBtn.textContent !== '处理中…') {
       runBtn.textContent = reverse.checked ? '删除前后缀' : '开始重命名';
     }
   }
 
-  input.addEventListener('input', updateButton);
+  function setPaths(paths) {
+    selectedPaths = paths.slice();
+    input.value = paths.length === 1 ? paths[0] : `已选择 ${paths.length} 个 PDF 文件`;
+    input.title = paths.join('\n');
+    updateButton();
+  }
+
+  const PDF_TYPES = [['PDF 文件', '*.pdf'], ['所有文件', '*.*']];
+
+  input.addEventListener('input', () => {
+    selectedPaths = [];
+    input.title = '';
+    updateButton();
+  });
   reverse.addEventListener('change', updateButton);
+  usePrefix.addEventListener('change', updateButton);
+  useSuffix.addEventListener('change', updateButton);
   attachComplete(input, 'pdf');
 
-  async function pickInto(kind, title, filetypes) {
+  $('browsePdfBtn').addEventListener('click', async () => {
     try {
-      const path = await pickPath({ kind, title, filetypes, start: input.value });
-      if (path) input.value = path;
+      const paths = await pickPaths({
+        kind: 'file',
+        title: '选择 PDF 文件（可按住 Ctrl/Shift 多选，或用鼠标框选）',
+        filetypes: PDF_TYPES,
+        start: selectedPaths[0] || input.value,
+      });
+      if (paths.length) setPaths(paths);
       hideStatus();
-      updateButton();
     } catch (error) {
       showStatus(error.message, true);
     }
-  }
-
-  $('browsePdfBtn').addEventListener('click', () =>
-    pickInto('file', '选择 PDF 文件', [['PDF 文件', '*.pdf'], ['所有文件', '*.*']]));
-  $('browseDirBtn').addEventListener('click', () =>
-    pickInto('dir', '选择文件夹'));
+  });
+  $('browseDirBtn').addEventListener('click', async () => {
+    try {
+      const path = await pickPath({ kind: 'dir', title: '选择文件夹', start: input.value });
+      if (path) setPaths([path]);
+      hideStatus();
+    } catch (error) {
+      showStatus(error.message, true);
+    }
+  });
 
   const STATUS_TEXT = {
     renamed: ['已重命名', 'ok'],
@@ -123,7 +152,7 @@
       destDir = await pickPath({
         kind: 'dir',
         title: '选择保存位置',
-        start: input.value,
+        start: selectedPaths[0] || input.value,
       });
     } catch (error) {
       showStatus(error.message, true);
@@ -138,11 +167,15 @@
     runBtn.textContent = '处理中…';
     showStatus('正在读取 PDF 文字，请稍候…');
     try {
-      const data = await postJson('api/run', {
-        path: input.value,
+      const body = {
         dest_dir: destDir,
         reverse: reverse.checked,
-      });
+        use_prefix: usePrefix.checked,
+        use_suffix: useSuffix.checked,
+      };
+      if (selectedPaths.length) body.paths = selectedPaths;
+      else body.path = input.value;
+      const data = await postJson('api/run', body);
       render(data);
       showStatus('处理完成。', false);
     } catch (error) {
@@ -174,7 +207,7 @@
       }
 
       const noteCell = document.createElement('td');
-      if (record.status === 'skipped') noteCell.textContent = 'prefix 与 suffix 均为空';
+      if (record.status === 'skipped') noteCell.textContent = '提取到的文字为空';
       else if (record.status === 'failed') noteCell.textContent = record.reason || '';
       else if (record.status === 'unchanged') noteCell.textContent = '文件名没有变化';
       else if (record.status === 'renamed') {

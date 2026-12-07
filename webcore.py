@@ -171,8 +171,13 @@ def open_folder(token: str) -> None:
 def browse_dialog(kind: str = "file", title: str = "请选择",
                   filetypes: Optional[list] = None,
                   defaultextension: str = "",
-                  initialdir: str = "") -> str:
-    """在运行服务的电脑上弹出原生文件选择框，返回所选路径（取消返回空串）。"""
+                  initialdir: str = "",
+                  multiple: bool = False):
+    """在运行服务的电脑上弹出原生选择框。
+
+    file 返回字符串路径（取消返回空串）；multiple=True 时返回路径列表，
+    可按住 Ctrl/Shift 多选或用鼠标框选。
+    """
     if not _dialog_lock.acquire(blocking=False):
         raise RuntimeError("已经有一个选择框打开了，请先完成上一个选择。")
     try:
@@ -200,6 +205,13 @@ def browse_dialog(kind: str = "file", title: str = "请选择",
                     defaultextension=defaultextension,
                     filetypes=filetypes or [("所有文件", "*.*")],
                 ) or ""
+            if multiple:
+                return list(filedialog.askopenfilenames(
+                    parent=root,
+                    title=title,
+                    initialdir=initialdir,
+                    filetypes=filetypes or [("所有文件", "*.*")],
+                ))
             return filedialog.askopenfilename(
                 parent=root,
                 title=title,

@@ -66,6 +66,7 @@ mkbom/
 | --- | --- |
 | `postJson(url, body)` | POST JSON，失败时抛出带中文信息的错误 |
 | `pickPath(options)` | 打开本机原生文件/目录选择框，返回路径；取消返回空串 |
+| `pickPaths(options)` | 多选文件，返回路径数组；支持 Ctrl/Shift 多选与鼠标框选 |
 | `openFolder(token)` | 打开处理后的输出文件夹 |
 | `attachComplete(input, kind)` | 路径输入自动补全，`kind` 为 `pdf` / `csv` |
 | `showProgress()` / `hideProgress()` | 顶部加载进度条 |

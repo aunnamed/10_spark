@@ -18,6 +18,11 @@ async function pickPath(options) {
   return payload.path || '';
 }
 
+async function pickPaths(options) {
+  const payload = await postJson('/api/browse', Object.assign({}, options, { multiple: true }));
+  return payload.paths || [];
+}
+
 async function openFolder(token) {
   if (!token) throw new Error('文件夹信息已失效，请重新执行操作。');
   await postJson('/api/open-folder', { token });

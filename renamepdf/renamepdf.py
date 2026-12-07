@@ -10,6 +10,7 @@ renamepdf.py —— 按 PDF 页面指定坐标区域的文字批量重命名 PDF
     新文件名  = prefix + file_name + "-" + suffix + .pdf
     -m 模式：新文件名 = 从 file_name 中删掉第一处 prefix（从前往后找）、
                         第一处 suffix（从后往前找）；匹配忽略大小写，都没找到则不改名
+    --prefix / --suffix：只处理前缀或后缀；两个都不写时默认同时处理。
 
 输出约定：
     运行中显示单行刷新的进度条；正常结束后输出 "Done！"，
@@ -34,19 +35,21 @@ renamepdf.py —— 按 PDF 页面指定坐标区域的文字批量重命名 PDF
     python renamepdf.py . -u                     # 新文件名中的字母全部大写
     python renamepdf.py . -l                     # 新文件名中的字母全部小写（同默认）
     python renamepdf.py . -m                     # 从文件名里删掉 prefix / suffix 片段
+    python renamepdf.py . --prefix               # 只处理前缀（加前缀或删除前缀）
+    python renamepdf.py . --suffix               # 只处理后缀（加后缀或删除后缀）
     python renamepdf.py . --origin bottom-left   # 改为按左下角原点解读偏移
     python renamepdf.py . --prefix-rect 0,0,100,40 --suffix-rect 0,60,100,100
     python renamepdf.py -h                       # 查看全部参数
     python renamepdf.py -v                       # 查看版本号
 
-版本：v1.1.0（参数可给多个 PDF 文件或文件夹，2026-11-23）
+版本：v1.2.0（新增 --prefix / --suffix，2026-12-07）
 
 依赖：pip install pdfplumber typer
 """
 
 from __future__ import annotations
 
-__version__ = "1.1.0"        # 支持多个 PDF / 文件夹参数
+__version__ = "1.2.0"        # 支持 --prefix / --suffix 单独控制前缀或后缀
 
 import os
 import re
@@ -84,6 +87,8 @@ class RenameOptions:
     dry_run: bool = False
     no_progress: bool = False
     remove: bool = False
+    use_prefix: bool = True       # 是否处理前缀
+    use_suffix: bool = True       # 是否处理后缀
     case_mode: str = "lower"      # upper / lower，仅用于正常拼名模式
     case_explicit: bool = False   # -m 模式下只有显式给了 -u / -l 才改大小写
 
@@ -392,13 +397,13 @@ def run(opts: RenameOptions, records=None) -> int:
                 prect = rect_of(abs_prefix, PREFIX_OFFSETS, width, height, opts.origin)
                 srect = rect_of(abs_suffix, SUFFIX_OFFSETS, width, height, opts.origin)
 
-                prefix = text_in_rect(page, prect).strip()
-                suffix = text_in_rect(page, srect).strip()
+                prefix = text_in_rect(page, prect).strip() if opts.use_prefix else ""
+                suffix = text_in_rect(page, srect).strip() if opts.use_suffix else ""
 
         except Exception as exc:                       # 加密、损坏、扫描件等
             return "failed", f"读取出错 —— {exc}"
 
-        # prefix、suffix 都为空：跳过，不处理
+        # 启用的部分都为空：跳过，不处理
         if not prefix and not suffix:
             return "skipped", pdf_path.name
 
@@ -414,7 +419,7 @@ def run(opts: RenameOptions, records=None) -> int:
             if not new_stem or not any(ch.isalnum() for ch in new_stem):
                 return "none", None
         else:
-            # 新文件名 = prefix + file_name + "-" + suffix（suffix 为空时不加连字符）
+            # 新文件名 = prefix + file_name + "-" + suffix；未启用的部分不参与拼接
             new_stem = prefix + file_name
             if suffix:
                 new_stem += opts.sep + suffix
@@ -529,6 +534,12 @@ def cli(
         False, "-m", "--remove",
         help="删除模式：忽略大小写，在文件名中从前往后删掉第一处 prefix、"
              "从后往前删掉第一处 suffix；都没找到则不改名"),
+    prefix_flag: bool = typer.Option(
+        False, "--prefix",
+        help="只处理前缀；--prefix 与 --suffix 都不写时两者都处理"),
+    suffix_flag: bool = typer.Option(
+        False, "--suffix",
+        help="只处理后缀；--prefix 与 --suffix 都不写时两者都处理"),
     upper: bool = typer.Option(False, "-u", "--upper",
                                help="新文件名中的字母全部转成大写"),
     lower: bool = typer.Option(False, "-l", "--lower",
@@ -568,6 +579,8 @@ def cli(
         dry_run=dry_run,
         no_progress=no_progress,
         remove=remove,
+        use_prefix=prefix_flag or not suffix_flag,
+        use_suffix=suffix_flag or not prefix_flag,
         case_mode="upper" if upper else "lower",
         case_explicit=bool(upper or lower),
     )

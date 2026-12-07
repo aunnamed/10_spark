@@ -18,15 +18,43 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
     return _run(payload)
 
 
-def _run(payload: dict) -> dict:
-    raw_path = str(payload.get("path") or "").strip().strip('"')
-    if not raw_path:
+def _targets(payload: dict) -> list[Path]:
+    """读取页面提交的路径：优先 paths 多选列表，否则兼容单个 path。"""
+    raw_paths = payload.get("paths")
+    raw_list = [str(item).strip().strip('"') for item in raw_paths] \
+        if isinstance(raw_paths, list) else []
+    raw_list = [item for item in raw_list if item]
+    if not raw_list:
+        single = str(payload.get("path") or "").strip().strip('"')
+        raw_list = [single] if single else []
+    if not raw_list:
         raise ValueError("请选择 PDF 文件或文件夹。")
-    target = Path(raw_path).expanduser()
+
+    targets = []
+    for raw in raw_list:
+        target = Path(raw).expanduser()
+        if not target.exists():
+            raise ValueError(f"路径不存在：{target}")
+        if target.is_file() and target.suffix.lower() != ".pdf":
+            raise ValueError(f"选择的文件不是 PDF：{target.name}")
+        targets.append(target)
+    return targets
+
+
+def _unique(target: Path) -> Path:
+    """目标文件已存在时追加 _1、_2 …，避免覆盖。"""
     if not target.exists():
-        raise ValueError(f"路径不存在：{target}")
-    if target.is_file() and target.suffix.lower() != ".pdf":
-        raise ValueError("选择的文件不是 PDF。")
+        return target
+    index = 1
+    while True:
+        candidate = target.with_name(f"{target.stem}_{index}{target.suffix}")
+        if not candidate.exists():
+            return candidate
+        index += 1
+
+
+def _run(payload: dict) -> dict:
+    targets = _targets(payload)
 
     raw_dest = str(payload.get("dest_dir") or "").strip().strip('"')
     if not raw_dest:
@@ -41,10 +69,8 @@ def _run(payload: dict) -> dict:
     dest = dest.resolve()
 
     reverse = bool(payload.get("reverse", False))
-    root = target.resolve() if target.is_dir() else target.parent.resolve()
-    in_place = dest == root
     opts = core.StampOptions(
-        paths=(str(target),),
+        paths=tuple(str(t) for t in targets),
         backup=False,
         recursive=False,
         stamp_width=140.0,
@@ -63,41 +89,34 @@ def _run(payload: dict) -> dict:
             pdfs, invalid = core.collect_targets(opts.paths, opts.recursive)
             processed = []
             for pdf in pdfs:
-                if in_place:
+                pdf = pdf.resolve()
+                if dest == pdf.parent:        # 保存到原目录：直接处理原文件
                     if core.process(pdf, opts, font_obj, builtin):
                         processed.append(pdf.name)
                     continue
 
-                try:
-                    rel = pdf.resolve().relative_to(root)
-                except (OSError, ValueError):
-                    rel = Path(pdf.name)
-                output = dest / rel
-                try:
-                    output.parent.mkdir(parents=True, exist_ok=True)
-                except OSError as exc:
-                    core.ERRORS.append(f"× 无法创建目录 {output.parent}: {exc}")
-                    continue
-                existed = output.exists()
+                output = dest / pdf.name
+                if output.exists():           # 多选的文件可能重名，避免覆盖
+                    output = _unique(output)
                 try:
                     shutil.copy2(pdf, output)
                 except OSError as exc:
                     core.ERRORS.append(f"× 复制失败 {pdf.name}: {exc}")
                     continue
                 changed = core.process(output, opts, font_obj, builtin)
-                if not changed and not existed:
+                if not changed:               # 没改动就删掉复制出来的副本
                     try:
                         output.unlink()
                     except OSError:
                         pass
                 if changed:
-                    processed.append(str(rel))
+                    processed.append(output.name)
 
             captured_err = webcore.text_of(err)
             captured_out = webcore.text_of(out)
 
     if not pdfs:
-        raise ValueError(f"没有找到 PDF 文件：{target}")
+        raise ValueError(f"没有找到 PDF 文件：{'、'.join(str(t) for t in targets)}")
 
     lines = []
     if reverse:

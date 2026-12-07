@@ -13,18 +13,34 @@ import webcore
 import renamepdf as core
 
 
+def _targets(payload: dict) -> list[Path]:
+    """读取页面提交的路径：优先 paths 多选列表，否则兼容单个 path。"""
+    raw_paths = payload.get("paths")
+    raw_list = [str(item).strip().strip('"') for item in raw_paths] \
+        if isinstance(raw_paths, list) else []
+    raw_list = [item for item in raw_list if item]
+    if not raw_list:
+        single = str(payload.get("path") or "").strip().strip('"')
+        raw_list = [single] if single else []
+    if not raw_list:
+        raise ValueError("请选择 PDF 文件或文件夹。")
+
+    targets = []
+    for raw in raw_list:
+        target = Path(raw).expanduser()
+        if not target.exists():
+            raise ValueError(f"路径不存在：{target}")
+        if target.is_file() and target.suffix.lower() != ".pdf":
+            raise ValueError(f"选择的文件不是 PDF：{target.name}")
+        targets.append(target)
+    return targets
+
+
 def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
     if action != "run":
         raise ValueError(f"未知操作：{action}")
 
-    raw_path = str(payload.get("path") or "").strip().strip('"')
-    if not raw_path:
-        raise ValueError("请选择 PDF 文件或文件夹。")
-    target = Path(raw_path).expanduser()
-    if not target.exists():
-        raise ValueError(f"路径不存在：{target}")
-    if target.is_file() and target.suffix.lower() != ".pdf":
-        raise ValueError("选择的文件不是 PDF。")
+    targets = _targets(payload)
 
     raw_dest = str(payload.get("dest_dir") or "").strip().strip('"')
     if not raw_dest:
@@ -39,26 +55,24 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
     dest = dest.resolve()
 
     reverse = bool(payload.get("reverse", False))
-    root = target.resolve() if target.is_dir() else target.parent.resolve()
-    in_place = dest == root
-    pdfs, _invalid = core.collect_targets((str(target),), False)
+    use_prefix = bool(payload.get("use_prefix", True))
+    use_suffix = bool(payload.get("use_suffix", True))
+    if not use_prefix and not use_suffix:
+        raise ValueError("请至少勾选前缀或后缀。")
+
+    pdfs, _invalid = core.collect_targets(tuple(str(t) for t in targets), False)
     if not pdfs:
-        raise ValueError(f"没有找到 PDF 文件：{target}")
+        raise ValueError(f"没有找到 PDF 文件：{'、'.join(str(t) for t in targets)}")
 
     work_paths: list[Path] = []
     for pdf in pdfs:
-        if in_place:
+        pdf = pdf.resolve()
+        if dest == pdf.parent:            # 保存到原目录：直接改原文件
             work_paths.append(pdf)
             continue
-        try:
-            rel = pdf.resolve().relative_to(root)
-        except (OSError, ValueError):
-            rel = Path(pdf.name)
-        output = dest / rel
-        try:
-            output.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise ValueError(f"无法创建目录 {output.parent}：{exc}") from exc
+        output = dest / pdf.name
+        if output.exists():               # 多选的文件可能重名，避免覆盖
+            output = core.unique_target(output)
         try:
             shutil.copy2(pdf, output)
         except OSError as exc:
@@ -76,6 +90,8 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
         dry_run=False,
         no_progress=True,
         remove=reverse,
+        use_prefix=use_prefix,
+        use_suffix=use_suffix,
         case_mode="lower",
         case_explicit=False,
     )
