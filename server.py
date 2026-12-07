@@ -294,7 +294,8 @@ def fs_complete(raw: str, kind: str = "dir") -> list[dict]:
             for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ"
             if Path(f"{letter}:\\").exists()
         ]
-    suffix = {"pdf": ".pdf", "csv": ".csv"}.get(kind)
+    suffixes = {"pdf": {".pdf"}, "csv": {".csv"},
+                "bom": {".pdf", ".csv"}}.get(kind)
     normalized = raw.replace("/", "\\")
     if normalized.endswith("\\"):
         base, prefix = normalized, ""
@@ -322,7 +323,7 @@ def fs_complete(raw: str, kind: str = "dir") -> list[dict]:
             is_dir = entry.is_dir()
         except OSError:
             continue
-        if not is_dir and (suffix is None or entry.suffix.lower() != suffix):
+        if not is_dir and (suffixes is None or entry.suffix.lower() not in suffixes):
             continue
         path_text = str(base_path / name)
         if is_dir:

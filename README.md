@@ -10,7 +10,7 @@
 | **diffpdf** | 逐页渲染并比较两个 PDF，生成可批注的 HTML 差异报告；也支持 CSV 清单批量比对。 |
 | **addtrialmark** | 批量为 PDF 加盖或删除红色「试做图纸」印章。 |
 | **renamepdf** | 为 PDF 图纸增加或删除文件名前后缀。 |
-| **mkbom** | 通过组件零件号，把单层零件清单 CSV 展开成多层级 BOM 表。 |
+| **mkbom** | 从 BOM PDF 图纸或 CSV 清单读取零件表，递归展开生成多层级 BOM 表。 |
 
 ## 环境要求
 
@@ -19,7 +19,7 @@
 - 依赖：
 
   ```powershell
-  pip install pymupdf typer pillow numpy
+  pip install pymupdf typer pillow numpy pdfplumber
   ```
 
 ## 启动

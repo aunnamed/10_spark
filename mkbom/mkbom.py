@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""mkbom — Recursively expands a single-level parts list CSV to generate a hierarchical BOM table.
+"""mkbom — Recursively expands a parts list to generate a hierarchical BOM table.
+
+The parts list can be a Creo drawing PDF (BOM table is detected by its header)
+or a legacy CSV. Child lists are located by part number: `A0002.pdf` for a PDF
+input, `A0002.csv` for a CSV input.
 
 Usage
 ----
-    python ./mkbom.py reducer.csv            # Generate reducer_bom.csv, top level number 0
-    python ./mkbom.py reducer.csv -l 2       # Generate reducer_bom.csv, top level number 2
+    python ./mkbom.py A0001.pdf              # Read the BOM table from the PDF
+    python ./mkbom.py A0001.pdf --page 2     # Only read page 2 of the PDF
+    python ./mkbom.py reducer.csv            # Legacy CSV input, top level number 0
+    python ./mkbom.py reducer.csv -l 2       # Legacy CSV input, top level number 2
 
 Example:
 Directory structure:
@@ -94,6 +100,22 @@ START_COL = 1          # 0-based: start from col1 (Part No.)
 
 ENCODINGS = ("utf-8-sig", "gbk", "gb18030", "utf-8", "big5")
 
+# PDF 表头别名：匹配时忽略空白与常见标点，因此这里也写成规范化的形式
+HEADER_ALIASES = {
+    "id": ("序号", "项次", "no", "item"),
+    "part": ("代号", "零件号", "图号", "零件代号", "partno", "partnumber"),
+    "name": ("名称", "零件名", "零件名称", "品名", "name", "description", "partname"),
+    "qty": ("数量", "件数", "qty", "quantity"),
+    "unit": ("单位", "unit", "uom"),
+    "comment": ("备注", "说明", "comment", "remark", "remarks", "note", "notes"),
+}
+HEADER_FIELDS = ("id", "part", "name", "qty", "unit", "comment")
+PDF_HEADER_ROW = ["序号", "代号", "名称", "数量", "单位", "备注"]
+
+
+class BomTableNotFound(RuntimeError):
+    """PDF 里没有可识别的 BOM 表头（子件图纸常见，按叶子零件处理）。"""
+
 
 def _col_list(text):
     """Parse comma-separated 0-based column indexes such as "1,3"."""
@@ -125,7 +147,262 @@ def _clean(raw):
     return rows
 
 
-def load_rows(path: Path):
+def _norm(text: str) -> str:
+    """表头比对用：去掉空白和常见标点后转小写。"""
+    drop = " \t\r\n.:：、·•　"
+    return "".join(ch for ch in str(text) if ch not in drop).lower()
+
+
+def _median(values):
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2] if ordered else 0.0
+
+
+def _word_height(words) -> float:
+    heights = [w["bottom"] - w["top"] for w in words if w["bottom"] > w["top"]]
+    return _median(heights) or 10.0
+
+
+def _group_words_by_row(words):
+    """按词的中心 y 分行，返回 [(中心 y, [词...]), ...]，从上到下。"""
+    if not words:
+        return []
+    tol = max(_word_height(words) * 0.6, 2.0)
+    rows = []
+    for word in sorted(words, key=lambda w: (w["top"] + w["bottom"]) / 2):
+        center = (word["top"] + word["bottom"]) / 2
+        if rows and abs(center - rows[-1][0]) <= tol:
+            rows[-1][1].append(word)
+        else:
+            rows.append([center, [word]])
+    for _, items in rows:
+        items.sort(key=lambda w: w["x0"])
+    return rows
+
+
+def _merge_cells(words, gap):
+    """把同一行中紧挨着的词合并成一个表头单元格。"""
+    cells = []
+    for word in sorted(words, key=lambda w: w["x0"]):
+        if cells and word["x0"] - cells[-1]["x1"] <= gap:
+            cell = cells[-1]
+            cell["text"] += word["text"]
+            cell["x1"] = max(cell["x1"], word["x1"])
+            cell["top"] = min(cell["top"], word["top"])
+            cell["bottom"] = max(cell["bottom"], word["bottom"])
+        else:
+            cells.append({
+                "text": word["text"], "x0": word["x0"], "x1": word["x1"],
+                "top": word["top"], "bottom": word["bottom"],
+            })
+    return cells
+
+
+def _match_field(text: str):
+    """把一个表头单元格归入 id/part/name/qty/unit/comment。"""
+    key = _norm(text)
+    if not key:
+        return None
+    for field in HEADER_FIELDS:
+        for alias in HEADER_ALIASES[field]:
+            if key == alias or (len(alias) >= 2 and
+                                (key.startswith(alias) or key.endswith(alias))):
+                return field
+    return None
+
+
+def _find_header(rows):
+    """找到 BOM 表头行，返回 (行号, 字段 -> 单元格)；找不到返回 None。"""
+    for index, (_, items) in enumerate(rows):
+        gap = max(_word_height(items) * 0.7, 6.0)
+        mapping = {}
+        for cell in _merge_cells(items, gap):
+            field = _match_field(cell["text"])
+            if field and field not in mapping:
+                mapping[field] = cell
+        # 至少要有“代号”加上另外两个字段，避免把正文里的字误判成表头
+        if "part" in mapping and len(mapping) >= 3:
+            return index, mapping
+    return None
+
+
+def _column_layout(mapping):
+    """按表头单元格的中心确定各列区间，用于把数据词归列。"""
+    columns = []
+    for field in HEADER_FIELDS:
+        cell = mapping.get(field)
+        if cell is None:
+            continue
+        columns.append({
+            "field": field,
+            "x0": cell["x0"], "x1": cell["x1"],
+            "center": (cell["x0"] + cell["x1"]) / 2,
+        })
+    columns.sort(key=lambda item: item["center"])
+    for index, column in enumerate(columns):
+        # 最右列的备注文字常比表头宽，向右多留一些空间，避免被截断
+        column["left"] = ((columns[index - 1]["center"] + column["center"]) / 2
+                          if index > 0 else column["x0"] - 2.0)
+        column["right"] = ((column["center"] + columns[index + 1]["center"]) / 2
+                           if index + 1 < len(columns) else column["x1"] + 60.0)
+    return columns
+
+
+def _field_at(x: float, columns):
+    for column in columns:
+        if column["left"] <= x < column["right"]:
+            return column["field"]
+    return None
+
+
+def _join_words(words) -> str:
+    """按阅读顺序拼接同一单元格内的词，中文直接相连、英文按空格分开。"""
+    if not words:
+        return ""
+    tol = max(_word_height(words) * 0.6, 2.0)
+    lines = []
+    for word in sorted(words, key=lambda w: (w["top"] + w["bottom"]) / 2):
+        center = (word["top"] + word["bottom"]) / 2
+        if lines and abs(center - lines[-1][0]) <= tol:
+            lines[-1][1].append(word)
+        else:
+            lines.append([center, [word]])
+
+    parts = []
+    for _, items in lines:
+        items.sort(key=lambda w: w["x0"])
+        text = ""
+        for word in items:
+            piece = word["text"].strip()
+            if not piece:
+                continue
+            if (text and text[-1].isascii() and text[-1].isalnum()
+                    and piece[0].isascii() and piece[0].isalnum()):
+                text += " "
+            text += piece
+        if text:
+            parts.append(text)
+    return " ".join(parts)
+
+
+def _id_row_bands(words, columns, header_bottom):
+    """用“序号”列的数字作为行锚点，处理名称换行成多行的情况。"""
+    id_column = next((c for c in columns if c["field"] == "id"), None)
+    if id_column is None:
+        return []
+    anchors = []
+    for word in words:
+        if word["top"] <= header_bottom:
+            continue
+        center = (word["x0"] + word["x1"]) / 2
+        if not (id_column["left"] <= center < id_column["right"]):
+            continue
+        value = _norm(word["text"])
+        if value.isdigit():
+            anchors.append((word["top"], int(value)))
+    anchors.sort()
+    if not anchors:
+        return []
+
+    # 从编号 1 开始，只保留连续递增的项，避免把标题栏里的数字当成行
+    start = next((i for i, item in enumerate(anchors) if item[1] == 1), 0)
+    kept = [anchors[start]]
+    for item in anchors[start + 1:]:
+        if item[1] == kept[-1][1] + 1:
+            kept.append(item)
+
+    pitches = [b[0] - a[0] for a, b in zip(kept, kept[1:]) if b[0] > a[0]]
+    last_end = kept[-1][0] + max((_median(pitches) if pitches else 0.0) * 3, 40.0)
+    bands = []
+    for index, (top, _) in enumerate(kept):
+        bands.append((top, kept[index + 1][0] if index + 1 < len(kept) else last_end))
+    return bands
+
+
+def _y_row_bands(words, columns, header_bottom):
+    """没有“序号”列时按纵向间距聚类成行。"""
+    left, right = columns[0]["left"], columns[-1]["right"]
+    table_words = [w for w in words if w["bottom"] > header_bottom
+                   and left <= (w["x0"] + w["x1"]) / 2 <= right]
+    if not table_words:
+        return []
+    height = _word_height(table_words)
+    bands = []
+    start = None
+    previous = None
+    for word in sorted(table_words, key=lambda w: (w["top"] + w["bottom"]) / 2):
+        center = (word["top"] + word["bottom"]) / 2
+        if previous is None or center - previous > height * 1.6:
+            if start is not None:
+                bands.append((start, word["top"]))
+            start = word["top"]
+        previous = center
+    if start is not None:
+        bands.append((start, max(w["bottom"] for w in table_words) + 2.0))
+    return bands
+
+
+def _rows_from_bands(words, columns, bands, header_bottom):
+    rows = []
+    for start, end in bands:
+        cells = {field: [] for field in HEADER_FIELDS}
+        for word in words:
+            if word["bottom"] <= header_bottom:
+                continue
+            center = (word["top"] + word["bottom"]) / 2
+            if not (start <= center < end):
+                continue
+            field = _field_at((word["x0"] + word["x1"]) / 2, columns)
+            if field:
+                cells[field].append(word)
+        row = [_join_words(cells[field]) for field in HEADER_FIELDS]
+        if any(row):
+            rows.append(row)
+    return rows
+
+
+def load_pdf_rows(path: Path, page: int = 0):
+    """从 PDF 里识别 BOM 表头并读出数据行，返回与 CSV 相同的二维结构。"""
+    try:
+        import pdfplumber
+    except ImportError as exc:
+        raise RuntimeError("缺少依赖 pdfplumber，请先执行 pip install pdfplumber") from exc
+
+    with pdfplumber.open(str(path)) as pdf:
+        if page > 0:
+            if page > len(pdf.pages):
+                raise RuntimeError("PDF 只有 %d 页，没有第 %d 页" % (len(pdf.pages), page))
+            pages = [pdf.pages[page - 1]]
+        else:
+            pages = pdf.pages
+
+        for current in pages:
+            try:
+                words = current.extract_words(
+                    use_text_flow=False, keep_blank_chars=False, extra_attrs=[])
+            except TypeError:                      # 兼容旧版本签名
+                words = current.extract_words()
+            words = [w for w in words if w.get("upright", True) and w["text"].strip()]
+            if not words:
+                continue
+
+            rows = _group_words_by_row(words)
+            found = _find_header(rows)
+            if found is None:
+                continue
+
+            header_index, mapping = found
+            header_bottom = max(w["bottom"] for w in rows[header_index][1])
+            columns = _column_layout(mapping)
+            bands = _id_row_bands(words, columns, header_bottom) \
+                or _y_row_bands(words, columns, header_bottom)
+            data = _rows_from_bands(words, columns, bands, header_bottom)
+            return [list(PDF_HEADER_ROW)] + data
+
+    raise BomTableNotFound("未在 PDF 中找到 BOM 表头（序号/代号/名称/数量…）：%s" % path)
+
+
+def load_csv_rows(path: Path):
     """Try the common encodings one by one to read the CSV."""
     for enc in ENCODINGS:
         try:
@@ -136,13 +413,20 @@ def load_rows(path: Path):
     raise SystemExit("[error] cannot detect encoding: %s (please save as UTF-8 or GBK)" % path)
 
 
+def load_rows(path: Path, page: int = 0):
+    """按后缀读取零件表：PDF 走表头识别，其余按 CSV 处理。"""
+    if path.suffix.lower() == ".pdf":
+        return load_pdf_rows(path, page)
+    return load_csv_rows(path)
+
+
 def build_index(root: Path):
     """Scan the directory once and build a filename (lowercase) -> [paths] index."""
     index = {}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         for fn in sorted(filenames):
-            if fn.lower().endswith(".csv"):
+            if fn.lower().endswith((".csv", ".pdf")):
                 index.setdefault(fn.lower(), []).append(Path(dirpath) / fn)
     return index
 
@@ -150,7 +434,7 @@ def build_index(root: Path):
 class BomBuilder:
     def __init__(self, index, pattern, max_depth, out_path: Path, root_level,
                  start_row=START_ROW, start_col=START_COL,
-                 upper_cols=(), lower_cols=()):
+                 upper_cols=(), lower_cols=(), page=0):
         self.index = index
         self.pattern = pattern
         self.max_depth = max_depth
@@ -158,6 +442,7 @@ class BomBuilder:
         self.root_level = root_level
         self.start_row = start_row
         self.start_col = start_col
+        self.page = page
         self.upper_cols = set(upper_cols)
         self.lower_cols = set(lower_cols)
         self.rows = []
@@ -185,7 +470,14 @@ class BomBuilder:
         stack = stack + [key]
         self.files.append(csv_path)
 
-        rows = load_rows(csv_path)
+        try:
+            rows = load_rows(csv_path, self.page)
+        except BomTableNotFound:
+            if len(stack) <= 1:               # 顶层必须能读到表头
+                raise
+            # 子件图纸通常没有 BOM 表，视为叶子零件，继续处理其他分支
+            self.warnings.append("[skip] 未找到 BOM 表，按叶子零件处理：%s" % csv_path)
+            return
         if len(rows) <= self.start_row:
             return                             # header only, no detail rows
 
@@ -253,14 +545,18 @@ class BomBuilder:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="mkbom.py",
-        description="Recursively generate a hierarchical BOM from parts list CSVs (output <name>_bom.csv)",
+        description="Recursively generate a hierarchical BOM from a BOM PDF or a parts list CSV "
+                    "(output <name>_bom.csv)",
     )
-    parser.add_argument("csv_file", help="top-level parts list, e.g. reducer.csv")
+    parser.add_argument("src_file", help="top-level parts list, e.g. A0001.pdf or reducer.csv")
     parser.add_argument("-l", "--level", type=int, default=0,
                         help="level number of the top-level assembly, default 0")
-    parser.add_argument("-p", "--pattern", default="{col1}.csv",
+    parser.add_argument("-p", "--pattern", default=None,
                         help="file name rule for sub-lists; available fields: {col1} part number, "
-                             "{row} row index (0-based), {parent} parent file name; default {col1}.csv")
+                             "{row} row index (0-based), {parent} parent file name; "
+                             "default {col1}.pdf for PDF input, {col1}.csv for CSV input")
+    parser.add_argument("--page", type=int, default=0,
+                        help="BOM table page for PDF input, 1-based; default 0 = auto-detect")
     parser.add_argument("-o", "--output", default=None,
                         help="output file name, default <name>_bom.csv")
     parser.add_argument("-c", "--col", type=int, default=START_COL,
@@ -283,23 +579,31 @@ def main(argv=None) -> int:
     if upper_cols is None and lower_cols is None:
         upper_cols = [args.col]           # default: first column read (Part No.)
 
-    src = Path(args.csv_file).expanduser()
+    src = Path(args.src_file).expanduser()
     if not src.is_file():
         parser.error("file not found: %s" % src)
+    if src.suffix.lower() not in (".pdf", ".csv"):
+        parser.error("only .pdf or .csv is supported: %s" % src)
 
+    pattern = args.pattern or ("{col1}.pdf" if src.suffix.lower() == ".pdf" else "{col1}.csv")
     out = Path(args.output).expanduser() if args.output else src.with_name(src.stem + "_bom.csv")
 
-    if args.col > 0:
+    if src.suffix.lower() == ".csv" and args.col > 0:
         first = load_rows(src)
         if first and len(first[0]) > args.col and first[0][0] in ("Part No.", "Part Number", "Drawing No."):
             print('[hint] column 1 of this CSV already looks like "%s"; if the part number is missing '
                   "from the result, add option -c 0" % first[0][0], file=sys.stderr)
 
     index = build_index(src.parent)
-    builder = BomBuilder(index, args.pattern, args.max_depth, out, args.level,
+    builder = BomBuilder(index, pattern, args.max_depth, out, args.level,
                          start_row=args.row, start_col=args.col,
-                         upper_cols=upper_cols or (), lower_cols=lower_cols or ())
-    builder.expand(src, args.level, [])
+                         upper_cols=upper_cols or (), lower_cols=lower_cols or (),
+                         page=args.page)
+    try:
+        builder.expand(src, args.level, [])
+    except RuntimeError as exc:
+        print("[error] %s" % exc, file=sys.stderr)
+        return 1
     builder.write(out, src.stem, args.level)
 
     print("Generated: %s" % out)

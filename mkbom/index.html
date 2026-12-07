@@ -23,7 +23,7 @@
     <div class="path-row">
       <div class="path-wrap">
         <input class="text-input" id="csvPath" type="text"
-               placeholder="顶层零件清单 CSV。例如 E:\BOM\A0001.csv"
+               placeholder="顶层 BOM PDF 或 CSV。例如 E:\BOM\A0001.pdf"
                autocomplete="off" spellcheck="false">
       </div>
       <button class="btn secondary" id="browseBtn" type="button">浏览…</button>
@@ -62,14 +62,15 @@
   }
 
   input.addEventListener('input', updateButton);
-  attachComplete(input, 'csv');
+  attachComplete(input, 'bom');
 
   $('browseBtn').addEventListener('click', async () => {
     try {
       const path = await pickPath({
         kind: 'file',
-        title: '选择顶层零件清单 CSV',
-        filetypes: [['CSV 文件', '*.csv'], ['所有文件', '*.*']],
+        title: '选择顶层 BOM PDF 或 CSV',
+        filetypes: [['BOM 文件', '*.pdf *.csv'], ['PDF 文件', '*.pdf'],
+                    ['CSV 文件', '*.csv'], ['所有文件', '*.*']],
         start: input.value,
       });
       if (path) input.value = path;

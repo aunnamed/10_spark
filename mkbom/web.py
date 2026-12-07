@@ -14,14 +14,14 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
 
     raw_path = str(payload.get("csv_path") or "").strip().strip('"')
     if not raw_path:
-        raise ValueError("请选择顶层零件清单 CSV。")
+        raise ValueError("请选择顶层 BOM PDF 或 CSV 文件。")
     src = Path(raw_path).expanduser()
     if not src.exists():
         raise ValueError(f"文件不存在：{src}")
     if src.is_dir():
-        raise ValueError("这里需要选择 CSV 文件，不能是文件夹。")
-    if src.suffix.lower() != ".csv":
-        raise ValueError("请选择 .csv 文件。")
+        raise ValueError("这里需要选择 BOM PDF 或 CSV 文件，不能是文件夹。")
+    if src.suffix.lower() not in (".pdf", ".csv"):
+        raise ValueError("请选择 .pdf 或 .csv 文件。")
     src = src.resolve()
 
     raw_dest = str(payload.get("dest_dir") or "").strip().strip('"')
@@ -37,10 +37,11 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
     dest = dest.resolve()
     out_path = dest / (src.stem + "_bom.csv")
 
+    pattern = "{col1}.pdf" if src.suffix.lower() == ".pdf" else "{col1}.csv"
     argv = [
         str(src),
         "-l", "0",
-        "-p", "{col1}.csv",
+        "-p", pattern,
         "-c", "1",
         "-r", "1",
         "-d", "30",
