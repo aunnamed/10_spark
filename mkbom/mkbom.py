@@ -117,6 +117,10 @@ PDF_HEADER_ROW = ["序号", "代号", "名称", "数量", "单位", "备注"]
 # 序号可能是纯数字，也可能是 D1、D2 这类带前缀的编号
 _ID_RE = re.compile(r"[A-Za-z]{0,3}\d{1,3}")
 
+# 常见单位：pdfplumber 有时把单位和备注文字并成一个词，需要从备注里剥出来
+_UNIT_TOKENS = ("个", "件", "套", "pcs", "pc", "g", "kg", "mg", "mm", "cm", "m",
+                "ml", "l", "卷", "根", "条", "块", "片")
+
 
 class BomTableNotFound(RuntimeError):
     """PDF 里没有可识别的 BOM 表头（子件图纸常见，按叶子零件处理）。"""
@@ -214,6 +218,37 @@ def _match_field(text: str):
                                 (key.startswith(alias) or key.endswith(alias))):
                 return field
     return None
+
+
+def _match_fields_all(text: str):
+    """
+    找出表头文本里包含的所有字段及其在规范化文本中的字符区间。
+
+    Creo 有时把“数量”和“单位”挤在一个文本块里输出成“数量单位”，
+    单字段匹配只会留下 qty，单位列就此消失。这里返回全部命中，
+    供调用方按字符位置把该表头词拆成多个虚拟列头。
+    """
+    key = _norm(text)
+    if not key:
+        return []
+    found = []
+    for field in HEADER_FIELDS:
+        for alias in HEADER_ALIASES[field]:
+            if len(alias) < 2:
+                continue
+            idx = key.find(alias)
+            if idx >= 0:
+                found.append((field, idx, idx + len(alias)))
+    # 按起始位置排序，同字段只保留第一次出现
+    found.sort(key=lambda item: item[1])
+    seen = set()
+    result = []
+    for field, start, end in found:
+        if field in seen:
+            continue
+        seen.add(field)
+        result.append((field, start, end))
+    return result
 
 
 def _find_header(rows):
@@ -469,36 +504,63 @@ def _find_all_bom_headers(page_words):
         for w in sorted(rwords, key=lambda w: w["x0"]):
             if not w["text"].strip():
                 continue
-            field = _match_field(w["text"])
-            if not field:
+            matches = _match_fields_all(w["text"])
+            if not matches:
                 continue
-            if field in current:
-                # 再次遇到“序号”说明进入了下一张并排表的表头，切分；
-                # 其他同义字段重复（如 代号/零件号 都映射到 part）忽略即可。
-                if field == "id":
-                    cluster_maps.append(current)
-                    current = {}
-                else:
+            # 一个词里可能塞了多个字段（如“数量单位”=qty+unit），
+            # 按字符比例把该词的 x 区间拆给每个字段
+            key = _norm(w["text"])
+            total = len(key) or 1
+            # 若再次遇到“序号”说明进入下一张并排表，先切分
+            has_id = any(f == "id" for f, _, _ in matches)
+            if has_id and "id" in current:
+                cluster_maps.append(current)
+                current = {}
+            for field, cs, ce in matches:
+                if field in current:
+                    # 其他同义字段重复（如 代号/零件号 都映射到 part）忽略
                     continue
-            current[field] = w
+                if len(matches) > 1:
+                    x0 = w["x0"] + (w["x1"] - w["x0"]) * cs / total
+                    x1 = w["x0"] + (w["x1"] - w["x0"]) * ce / total
+                else:
+                    x0, x1 = w["x0"], w["x1"]
+                current[field] = {
+                    "text": w["text"], "x0": x0, "x1": x1,
+                    "top": w["top"], "bottom": w["bottom"],
+                }
         if current:
             cluster_maps.append(current)
 
         for mapping in cluster_maps:
             if "part" not in mapping or len(mapping) < 3:
                 continue
-            # x_range 由表头词的 x0/x1 向外各扩 5pt
+            # x_range：左边界取表头最左词前 5pt；右边界要覆盖备注列，
+            # 因为备注文字常比表头词宽（_column_bins 对末列右扩 100pt）。
             xs = [w["x0"] for w in mapping.values()]
             xe = [w["x1"] for w in mapping.values()]
             headers.append({
                 "mapping": mapping,
-                "x_range": (min(xs) - 5, max(xe) + 5),
+                "x_range": (min(xs) - 5, max(xe) + 100),
                 "header_bottom": max(w["bottom"] for w in mapping.values()),
                 "header_y": max(w["top"] for w in mapping.values()),
                 "row_index": yi,
             })
     # 按 y 从上到下、x 从左到右排序，符合阅读顺序
     headers.sort(key=lambda h: (round(h["header_y"], 1), h["x_range"][0]))
+    # 同一 y 带上并排的多张表，把左表的右边界夹紧到右表左边界之前，
+    # 避免备注列的宽 x_range 把右表的词误收进来
+    for i, h in enumerate(headers):
+        for j, other in enumerate(headers):
+            if i == j:
+                continue
+            if abs(h["header_y"] - other["header_y"]) > 20:
+                continue
+            if h["x_range"][0] < other["x_range"][0]:
+                h["x_range"] = (
+                    h["x_range"][0],
+                    min(h["x_range"][1], other["x_range"][0] - 5),
+                )
     return headers, word_rows
 
 
@@ -579,8 +641,10 @@ def _collect_data_rows_for_header(header_info, word_rows):
 
         cells = {f: [] for f in HEADER_FIELDS}
         for w in sorted(rwords, key=lambda w: w["x0"]):
-            # 只处理完全在 x_range 内的词
-            if not (x_min <= w["x0"] and w["x1"] <= x_max):
+            # 按词中心判定是否属于本表 x 范围——备注文字常比表头宽，
+            # 不能要求整个词都落在 x_range 内
+            cx = (w["x0"] + w["x1"]) / 2
+            if not (x_min <= cx < x_max):
                 continue
             wx = (w["x0"] + w["x1"]) / 2
             # 用 word center 落在哪个 bin 来归属
@@ -839,6 +903,15 @@ def _post_process_rows(data_rows):
                 if digits:
                     row[3] = digits[0]
 
+        # 单位被 pdfplumber 并到备注词头（如“个线缆图中未表示”）：
+        # 单位列空且备注以已知单位开头时，把前缀剥到单位列
+        if not row[4] and row[5]:
+            for unit in _UNIT_TOKENS:
+                if row[5].startswith(unit):
+                    row[4] = unit
+                    row[5] = row[5][len(unit):].strip()
+                    break
+
         fixed.append(row)
     return fixed
 
@@ -899,8 +972,11 @@ def load_pdf_rows(path: Path, page: int = 0):
                 data = _collect_data_rows_for_header(h, word_rows)
                 if len(data) < 2:
                     continue
-                x0, x1 = h["x_range"]
-                overlaps = (x1 > page_bbox[0]) and (x0 < page_bbox[2])
+                # 页内/页外判定用表头词自身的 x 范围，不能用扩展后的 x_range
+                # （备注列右扩 100pt 会把负坐标的底表右边界顶进正坐标）
+                hx0 = min(w["x0"] for w in h["mapping"].values())
+                hx1 = max(w["x1"] for w in h["mapping"].values())
+                overlaps = (hx1 > page_bbox[0]) and (hx0 < page_bbox[2])
                 (in_page if overlaps else off_page).append((h, data))
 
             def _layer_rows(tables):
