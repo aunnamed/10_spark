@@ -114,6 +114,9 @@ HEADER_ALIASES = {
 HEADER_FIELDS = ("id", "part", "name", "qty", "unit", "comment")
 PDF_HEADER_ROW = ["序号", "代号", "名称", "数量", "单位", "备注"]
 
+# 序号可能是纯数字，也可能是 D1、D2 这类带前缀的编号
+_ID_RE = re.compile(r"[A-Za-z]{0,3}\d{1,3}")
+
 
 class BomTableNotFound(RuntimeError):
     """PDF 里没有可识别的 BOM 表头（子件图纸常见，按叶子零件处理）。"""
@@ -216,7 +219,9 @@ def _match_field(text: str):
 def _find_header(rows):
     """找到 BOM 表头行，返回 (行号, 字段 -> 单元格)；找不到返回 None。"""
     for index, (_, items) in enumerate(rows):
-        gap = max(_word_height(items) * 0.7, 6.0)
+        # 表头词本身通常已完整，只有被拆开的字才需要合并；阈值必须小于列间距，
+        # 否则“序号/零件号”“数量/单位/备注”会被粘成一个单元格
+        gap = max(_word_height(items) * 0.25, 1.5)
         mapping = {}
         for cell in _merge_cells(items, gap):
             field = _match_field(cell["text"])
@@ -288,7 +293,7 @@ def _join_words(words) -> str:
 
 
 def _id_row_bands(words, columns, header_bottom):
-    """用“序号”列的数字作为行锚点，处理名称换行成多行的情况。"""
+    """用“序号”列的编号作为行锚点，处理名称换行成多行的情况。"""
     id_column = next((c for c in columns if c["field"] == "id"), None)
     if id_column is None:
         return []
@@ -300,21 +305,31 @@ def _id_row_bands(words, columns, header_bottom):
         if not (id_column["left"] <= center < id_column["right"]):
             continue
         value = _norm(word["text"])
-        if value.isdigit():
-            anchors.append((word["top"], int(value)))
-    anchors.sort()
+        if _ID_RE.fullmatch(value):
+            anchors.append((word["top"], value))
+    anchors.sort(key=lambda item: item[0])
     if not anchors:
         return []
 
-    # 从编号 1 开始，只保留连续递增的项，避免把标题栏里的数字当成行
-    start = next((i for i, item in enumerate(anchors) if item[1] == 1), 0)
-    kept = [anchors[start]]
-    for item in anchors[start + 1:]:
-        if item[1] == kept[-1][1] + 1:
-            kept.append(item)
+    # 同一行的编号可能被拆成多个词，按 y 去重
+    kept = []
+    for item in anchors:
+        if kept and abs(item[0] - kept[-1][0]) < 2.0:
+            continue
+        kept.append(item)
 
+    # 编号允许跳号（如 23 后接 25、数字后接 D1）；只丢弃与上一行间距异常大的
+    # 零散数字，避免把标题栏、页码当成明细行
     pitches = [b[0] - a[0] for a, b in zip(kept, kept[1:]) if b[0] > a[0]]
-    last_end = kept[-1][0] + max((_median(pitches) if pitches else 0.0) * 3, 40.0)
+    pitch = _median(pitches)
+    limit = max(pitch * 6, 150.0) if pitch else float("inf")
+    filtered = [kept[0]]
+    for item in kept[1:]:
+        if item[0] - filtered[-1][0] <= limit:
+            filtered.append(item)
+    kept = filtered
+
+    last_end = kept[-1][0] + max(pitch * 3, 40.0)
     bands = []
     for index, (top, _) in enumerate(kept):
         bands.append((top, kept[index + 1][0] if index + 1 < len(kept) else last_end))
@@ -363,8 +378,479 @@ def _rows_from_bands(words, columns, bands, header_bottom):
     return rows
 
 
+def _clean_row(raw_row):
+    """去除单元格内多余空白/换行，过滤 None。"""
+    cells = []
+    for c in raw_row:
+        if c is None:
+            cells.append("")
+            continue
+        # pdfplumber 把合并单元格/跨行续行用 \n 拼起来，改成空格
+        cells.append(re.sub(r"\s+", " ", str(c)).strip())
+    return cells
+
+
+def _is_bom_header(raw_row):
+    """判断一行是否长得像 BOM 表头（含 part 字段 + 至少 3 个字段）。"""
+    mapping = {}
+    for cell in raw_row:
+        if not cell:
+            continue
+        field = _match_field(str(cell))
+        if field and field not in mapping:
+            mapping[field] = str(cell)
+    return "part" in mapping and len(mapping) >= 3
+
+
+def _align_table_to_fields(header_row, data_rows):
+    """用表头别名确定列 -> HEADER_FIELDS 的映射，补齐缺失列。"""
+    mapping = {}           # field -> 该 field 在本表头里出现的最左列下标
+    for col_idx, cell in enumerate(header_row):
+        if not cell:
+            continue
+        field = _match_field(str(cell))
+        if field and field not in mapping:
+            mapping[field] = col_idx
+
+    table_cols = len(header_row)
+    out = []
+    for row in [header_row] + data_rows:
+        row = _clean_row(row)
+        if len(row) < table_cols:
+            row = row + [""] * (table_cols - len(row))
+        out_row = []
+        for field in HEADER_FIELDS:
+            if field in mapping:
+                out_row.append(row[mapping[field]])
+            else:
+                out_row.append("")
+        out.append(out_row)
+    return out
+
+
+def _group_words_by_row_tol(words, tol=None):
+    """按词中心 y 分行，返回 [(center_y, [word...])]，从上到下。"""
+    if not words:
+        return []
+    if tol is None:
+        tol = max(_word_height(words) * 0.6, 2.0)
+    rows = []
+    for word in sorted(words, key=lambda w: (w["top"] + w["bottom"]) / 2):
+        center = (word["top"] + word["bottom"]) / 2
+        if rows and abs(center - rows[-1][0]) <= tol:
+            rows[-1][1].append(word)
+        else:
+            rows.append([center, [word]])
+    return rows
+
+
+def _find_all_bom_headers(page_words):
+    """
+    在一页 PDF 的搜索文本中找出所有 BOM 表头。
+
+    注意：Creo 在 BOM 太长时会把表横向拆成多列并排显示，每列各有自己的
+    表头，而且这些表头往往落在同一 y 上（同一行里出现多组“序号/零件号/…”）。
+    因此不能把一行里所有表头词合并成一个 mapping，而要在遇到“重复字段”
+    （如第二个“序号”）时切分成新的表头。
+
+    返回 List[dict]，每个 dict 包含：
+      - mapping:     {field: header_word_dict}  字段 → 表头词
+      - x_range:     (x_min, x_max)              该表覆盖的 x 范围（用于隔离不同表的词）
+      - header_bottom: float                     表头行底部 y
+      - header_y:    float                       表头行中心 y
+      - row_index:   int                         在 word rows 中的下标
+    """
+    word_rows = _group_words_by_row_tol(page_words)
+    headers = []
+    for yi, (_cy, rwords) in enumerate(word_rows):
+        # 把这一行按 x 排序后扫描，遇到重复字段就切出一个新表头
+        cluster_maps = []
+        current = {}
+        for w in sorted(rwords, key=lambda w: w["x0"]):
+            if not w["text"].strip():
+                continue
+            field = _match_field(w["text"])
+            if not field:
+                continue
+            if field in current:
+                # 再次遇到“序号”说明进入了下一张并排表的表头，切分；
+                # 其他同义字段重复（如 代号/零件号 都映射到 part）忽略即可。
+                if field == "id":
+                    cluster_maps.append(current)
+                    current = {}
+                else:
+                    continue
+            current[field] = w
+        if current:
+            cluster_maps.append(current)
+
+        for mapping in cluster_maps:
+            if "part" not in mapping or len(mapping) < 3:
+                continue
+            # x_range 由表头词的 x0/x1 向外各扩 5pt
+            xs = [w["x0"] for w in mapping.values()]
+            xe = [w["x1"] for w in mapping.values()]
+            headers.append({
+                "mapping": mapping,
+                "x_range": (min(xs) - 5, max(xe) + 5),
+                "header_bottom": max(w["bottom"] for w in mapping.values()),
+                "header_y": max(w["top"] for w in mapping.values()),
+                "row_index": yi,
+            })
+    # 按 y 从上到下、x 从左到右排序，符合阅读顺序
+    headers.sort(key=lambda h: (round(h["header_y"], 1), h["x_range"][0]))
+    return headers, word_rows
+
+
+def _column_bins(mapping):
+    """
+    给定表头 mapping {field: header_word}, 计算各列的 x 范围区间。
+
+    返回：[(x_left, x_right, field), ...] 按 x 排序。
+    边界取相邻列中心的中点；第一列左边界取表头词左端点前少量；
+    最后一列右边界取表头词右端点后延伸一个间距。
+    """
+    cols_sorted = sorted(mapping.items(), key=lambda kv: kv[1]["x0"])
+    centers = [(f, (w["x0"] + w["x1"]) / 2) for f, w in cols_sorted]
+
+    # 计算列边界（中点）
+    midpoints = []
+    for i in range(1, len(centers)):
+        mid = (centers[i - 1][1] + centers[i][1]) / 2
+        midpoints.append(mid)
+
+    bins = []
+    for i, (f, ctr) in enumerate(centers):
+        left = midpoints[i - 1] if i > 0 else cols_sorted[i][1]["x0"] - 10
+        right = midpoints[i] if i < len(midpoints) else cols_sorted[i][1]["x1"] + 100
+        bins.append((left, right, f))
+    return bins
+
+
+def _collect_data_rows_for_header(header_info, word_rows):
+    """
+    基于单个 BOM 表头，从 word_rows 中提取数据行。
+
+    只取 x 在 header_info["x_range"] 内、y 低于 header_bottom 的词，
+    用相邻表头词中心的中点作为硬列边界归属。
+
+    遇到连续 N 个 word_rows 都没有 in-range 词时停止——这是 Creo 常见的
+    同一页面内嵌多套搜索文本层（一套在正常 y 范围，一套在页底），
+    中间有大段 y 空隙。
+    """
+    mapping = header_info["mapping"]
+    x_min, x_max = header_info["x_range"]
+    header_bottom = header_info["header_bottom"]
+    header_row_idx = header_info["row_index"]
+    col_bins = _column_bins(mapping)   # [(left, right, field), ...]
+
+    # 计算一个合理的行间距（用表头词高度估算）
+    header_word_heights = [w["bottom"] - w["top"] for w in mapping.values()]
+    typical_row_pitch = max(_median(header_word_heights) * 2.0, 15.0)
+    # 最大允许的 y 空隙：超过这个就认为续表断开了
+    max_y_gap = typical_row_pitch * 6
+    # 连续多少个空 word_rows 就放弃
+    empty_run_limit = 5
+
+    data = []
+    empty_run = 0
+    last_data_y = None
+    for yi in range(header_row_idx + 1, len(word_rows)):
+        cy, rwords = word_rows[yi]
+        if cy <= header_bottom + 2:
+            continue
+        # 停止条件 1：碰到同一列区域内的另一个 BOM 表头。
+        # 只考虑落在本表 x 范围内的词——否则会被同一页另一套搜索文本层
+        # （例如 Creo 在负坐标输出的页外底表）的表头误触发，
+        # 导致本表在 D4/D5 之间被腰斩，丢失后半段数据。
+        m2 = {}
+        for ww in rwords:
+            if not (x_min <= ww["x0"] and ww["x1"] <= x_max):
+                continue
+            f2 = _match_field(ww["text"])
+            if f2 and f2 not in m2:
+                m2[f2] = ww
+        if "part" in m2 and len(m2) >= 3:
+            break
+
+        # 停止条件 2：y 间隙过大
+        if last_data_y is not None and cy - last_data_y > max_y_gap:
+            break
+
+        cells = {f: [] for f in HEADER_FIELDS}
+        for w in sorted(rwords, key=lambda w: w["x0"]):
+            # 只处理完全在 x_range 内的词
+            if not (x_min <= w["x0"] and w["x1"] <= x_max):
+                continue
+            wx = (w["x0"] + w["x1"]) / 2
+            # 用 word center 落在哪个 bin 来归属
+            assigned = False
+            for left, right, f in col_bins:
+                if left <= wx < right:
+                    cells[f].append(w["text"])
+                    assigned = True
+                    break
+            if not assigned:
+                for left, right, f in col_bins:
+                    if left <= w["x0"] < right or left < w["x1"] <= right:
+                        cells[f].append(w["text"])
+                        break
+
+        row_vals = [" ".join(cells[f]).strip() for f in HEADER_FIELDS]
+        if any(v for v in row_vals):
+            data.append(row_vals)
+            empty_run = 0
+            last_data_y = cy
+        else:
+            empty_run += 1
+            if empty_run >= empty_run_limit:
+                break
+    return data
+
+
+def _score_table(mapping, data_rows):
+    """给一张表打分，越高越好。"""
+    # 1. 字段完整性（最多 6 分）
+    s_fields = sum(1 for f in HEADER_FIELDS if f in mapping)
+    # 2. 行数（越多越好，封顶 50）
+    s_rows = min(len(data_rows), 50) / 50.0
+    # 3. 数量列有实际数字的行数比例（排除 qty 全空的无效表）
+    qty_filled = sum(1 for r in data_rows if r[3] and re.search(r"\d", r[3]))
+    s_qty = qty_filled / max(len(data_rows), 1)
+    # 4. 零件号列有值的行数比例
+    part_filled = sum(1 for r in data_rows if r[1])
+    s_part = part_filled / max(len(data_rows), 1)
+    # 5. 序号列有值的行数比例
+    id_filled = sum(1 for r in data_rows if r[0])
+    s_id = id_filled / max(len(data_rows), 1)
+    return (s_fields * 3 + s_rows + s_qty * 3 + s_part * 2 + s_id)
+
+
+def _fix_name_qty_split(name_val, qty_val):
+    """
+    修复名称尾数字被拆到 qty 列的情况。
+
+    例如 bom_only.pdf off-page 表里 CHASSIS-ASSY1 是一个 PDF 词但最后
+    那个数字属于 qty。当 qty 列实际是空时，把 name 尾部的数字移过去。
+    同时处理：qty 列被混入了英文字（如 LOCKE1R 应该是 '1'）、
+    part 列尾部粘了 name 文字（如 3K20-1668-JXCABLE 里的 CABLE）。
+    """
+    name_fixed, qty_fixed = name_val, qty_val
+    if not name_fixed:
+        return name_fixed, qty_fixed
+
+    # 1) name 尾紧跟独立数字 → 移到 qty（qty 空时优先）
+    m = re.search(r"^(.+?)(\d{1,3})$", name_fixed)
+    if m and not qty_fixed:
+        name_fixed = m.group(1).rstrip(" -_")
+        qty_fixed = m.group(2)
+
+    # 2) qty 列混了英文单词（如 LOCKE1R、ARM-ASSY 1）→ 提取数字
+    if qty_fixed and not re.match(r"^\d+$", qty_fixed):
+        # qty 里有数字 + 其他字符 → 把非数字去掉，保留数字
+        digits = re.findall(r"\d+", qty_fixed)
+        if digits:
+            qty_fixed = digits[0]
+        else:
+            # 纯中文（如 D3/D4 的 '书'）→ 保持，交给 _fix_cjk_qty_swap
+            pass
+
+    return name_fixed, qty_fixed
+
+
+def _fix_cjk_qty_swap(name_val, qty_val):
+    """
+    修复 D3/D4 风格：名称列末尾是单个汉字（被当成"书"）而 qty 列是
+    数字 1。这是 Creo 把 '指示书 1' 拆成 '指示1 书' 后放错列。
+
+    模式：name 末尾 1-2 个汉字 + qty 是 '书' 或其他中文 → 交换
+          name 里还嵌着一个数字 '1' → 把数字抽出来当 qty
+    """
+    if not name_val or not qty_val:
+        return name_val, qty_val
+    # qty 是纯中文（无数字），name 末尾有中文 → 可能交换了
+    if re.match(r"^[\u4e00-\u9fff]{1,3}$", qty_val):
+        # 尝试从 name 里找嵌在末尾的数字
+        m = re.search(r"^(.+?\D)(\d{1,3})$", name_val)
+        if m:
+            return m.group(1), m.group(2)  # name 末尾带数字，把数字抽去 qty
+    return name_val, qty_val
+
+
+def _noise_score(row):
+    """
+    估计一行的噪声程度（越高越像噪声）：
+    - 所有内容挤在一列（特别是 comment 列）
+    - 序号列是乱码（反向英文等）
+    """
+    # 全空跳过
+    if not any(row):
+        return 100
+    filled_cols = [i for i, v in enumerate(row) if v]
+    if not filled_cols:
+        return 100
+    # 如果只有 comment 列有内容 → 噪声
+    if filled_cols == [5]:
+        return 80
+    # 如果只有 id 列有内容且是单个乱码词 → 噪声
+    if filled_cols == [0]:
+        text = row[0]
+        # 反转英文特征
+        if re.search(r"[a-zA-Z]", text):
+            # 检查是否像反转文本（所有英文单词长度 < 3 或单词开头是小写）
+            words = text.split()
+            if all(len(w) < 5 and w[0].islower() for w in words if re.search(r"[a-zA-Z]", w)):
+                return 70
+        # 长度很短的数字可能也是噪声
+        if re.match(r"^[a-z]+$", text):
+            return 60
+    return 0
+
+
+def _row_quality(row):
+    """
+    估计一行数据“干净”的程度，越高越可信。用于去重时择优。
+
+    干净的标志：part 是规整的零件号、name 是正常英文/中文名、qty 是纯数字。
+    脏的标志：name 为空而 part 尾部粘了名称（如 AAB001-M4L12BOLT）、
+    name 像 Creo 文件名（aab020-m3l4.4prt）、qty 缺失。
+    """
+    id_v, part, name, qty = row[0], row[1], row[2], row[3]
+    score = 0.0
+    # 1) part 有值 + 规整（字母数字加连字符/下划线）
+    if part:
+        if re.match(r"^[A-Za-z0-9][A-Za-z0-9\-_.]*$", part):
+            score += 3
+            # 常规零件号不会把英文单词粘在末尾（无连字符的长英文尾）
+            if re.search(r"[A-Z]{3,}$", part) and "-" not in part[-6:]:
+                score -= 2
+        else:
+            score += 1
+    # 2) name 有值 + 不是文件名垃圾
+    if name:
+        if re.search(r"\.(prt|asm|dwg)$", name, re.I):
+            score -= 3               # Creo 文件名，不是名称
+        elif re.search(r"[A-Za-z\u4e00-\u9fff]", name):
+            score += 4
+            if name.islower() and "-" in name and not name.replace("-", "").isalpha():
+                score -= 1
+    else:
+        score -= 1                   # name 空，可能被粘进 part
+    # 3) qty 是纯数字且有值
+    if qty:
+        if re.match(r"^\d+$", qty):
+            score += 2
+        else:
+            score -= 1
+    return score
+
+
+def _dedupe_bom_rows(rows):
+    """
+    去重：同一张表可能被多个 x_range 提取（如 Creo 同时输出页内视觉表
+    和页外完整底表），产生重复的序号行。按序号去重，保留 _row_quality
+    最高的一行——这能自动淘汰“part 粘连 name / name 是文件名”的脏行。
+    """
+    seen = {}
+    for row in rows:
+        id_val = row[0].strip()
+        if id_val:
+            key = (id_val,)
+        else:
+            key = ("", row[1].strip())
+            if not key[1]:
+                continue
+
+        if key not in seen:
+            seen[key] = row
+        else:
+            if _row_quality(row) > _row_quality(seen[key]):
+                seen[key] = row
+    return list(seen.values())
+
+
+def _clean_name(name_val, qty_val):
+    """
+    清理名称列里的 Creo 文件名垃圾，如 aab020-m3l4.4prt。
+    返回 (name, qty)；能从中救出的数量回填到 qty。
+    """
+    if not name_val:
+        return name_val, qty_val
+    # 形如 xxx-yyy.prt / .asm：取主干，末端数字可能是被并进来的数量
+    m = re.match(r"^(.+?)\.(prt|asm|dwg)$", name_val, re.I)
+    if m:
+        stem = m.group(1)
+        # stem 末尾可能多带了一个重复的数量数字（.4prt 来自 '4'），先去掉
+        if not qty_val:
+            mm = re.search(r"(\d)$", stem)
+            if mm:
+                qty_val = mm.group(1)
+        name_val = stem
+    return name_val, qty_val
+
+
+def _post_process_rows(data_rows):
+    """对所有提取到的数据行做后处理修复。"""
+    fixed = []
+    for row in data_rows:
+        # 噪声行直接丢弃
+        if _noise_score(row) >= 60:
+            continue
+        row = list(row)
+
+        # part 列尾部粘了英文单词（3K20-1668-JXCABLE → 3K20-1668-JX + CABLE）
+        # 模式：part 以 -[A-Z]{4,} 结尾（像零件名）
+        if row[1] and row[2] == "":
+            m = re.match(r"^(.+?)(-[A-Z]{4,})$", row[1])
+            if m:
+                row[1] = m.group(1)
+                row[2] = m.group(2).lstrip("-")
+            else:
+                # 无连字符粘连：AAB001-M4L12BOLT → AAB001-M4L12 + BOLT
+                # 仅当尾部是纯大写字母（≥3）且前面紧接数字时拆分
+                m2 = re.match(r"^(.+?\d)([A-Z]{3,})$", row[1])
+                if m2:
+                    row[1] = m2.group(1)
+                    row[2] = m2.group(2)
+
+        # 清理 name 里的 .prt/.asm 文件名垃圾
+        row[2], row[3] = _clean_name(row[2], row[3])
+
+        # 零件号末尾的单字母被拆进名称列：AAE002-D16T1 + "C RINGS" →
+        # AAE002-D16T1C + "RINGS"。仅当零件号以数字结尾、名称以“单字母+空格”开头时处理。
+        if row[1] and re.search(r"\d$", row[1]):
+            mm = re.match(r"^([A-Z])\s+([A-Z][A-Z\s\-]+)$", row[2])
+            if mm:
+                row[1] = row[1] + mm.group(1)
+                row[2] = mm.group(2).strip()
+
+        # 修复 name → qty 数字错位
+        row[2], row[3] = _fix_name_qty_split(row[2], row[3])
+        row[2], row[3] = _fix_cjk_qty_swap(row[2], row[3])
+
+        # qty 列还有非数字（如 'ARM-ASSY'）→ 清空（qty 不能是零件名）
+        if row[3] and not re.match(r"^\d+$", row[3]):
+            # 如果包含英文字母且没数字 → 清掉
+            if re.match(r"^[a-zA-Z\-_ ]+$", row[3]):
+                row[3] = ""
+            elif re.search(r"[a-zA-Z]", row[3]) and re.search(r"\d", row[3]):
+                # 有字母也有数字 → 提取数字
+                digits = re.findall(r"\d+", row[3])
+                if digits:
+                    row[3] = digits[0]
+
+        fixed.append(row)
+    return fixed
+
+
 def load_pdf_rows(path: Path, page: int = 0):
-    """从 PDF 里识别 BOM 表头并读出数据行，返回与 CSV 相同的二维结构。"""
+    """
+    从 PDF 中提取 BOM 表，支持：
+    - Creo 方案（曲线 + 搜索文本），用搜索文本的 x 坐标作为列锚点，
+      再用表头的 x 范围隔离不同的 BOM 表（Creo 常在负坐标输出完整底表）
+    - 一页多列长表（多表头）、多页续表，按阅读顺序合并并去重
+    - 自动修复：名称尾数字错位到 qty 列、Creo D3/D4 风格 CJK 互换、噪声过滤
+    """
     try:
         import pdfplumber
     except ImportError as exc:
@@ -378,30 +864,65 @@ def load_pdf_rows(path: Path, page: int = 0):
         else:
             pages = pdf.pages
 
+        all_data = []                         # 合并所有页上的 BOM 数据行
+        any_bom_found = False
+
         for current in pages:
+            page_bbox = current.bbox
+
+            # 取所有搜索文本，不过滤负坐标（Creo 常在负 x 输出完整底表）
             try:
                 words = current.extract_words(
                     use_text_flow=False, keep_blank_chars=False, extra_attrs=[])
-            except TypeError:                      # 兼容旧版本签名
+            except TypeError:
                 words = current.extract_words()
-            words = [w for w in words if w.get("upright", True) and w["text"].strip()]
+            words = [
+                w for w in words
+                if w.get("upright", True) and w["text"].strip()
+            ]
             if not words:
                 continue
 
-            rows = _group_words_by_row(words)
-            found = _find_header(rows)
-            if found is None:
+            headers, word_rows = _find_all_bom_headers(words)
+            if not headers:
                 continue
+            any_bom_found = True
 
-            header_index, mapping = found
-            header_bottom = max(w["bottom"] for w in rows[header_index][1])
-            columns = _column_layout(mapping)
-            bands = _id_row_bands(words, columns, header_bottom) \
-                or _y_row_bands(words, columns, header_bottom)
-            data = _rows_from_bands(words, columns, bands, header_bottom)
-            return [list(PDF_HEADER_ROW)] + data
+            # 为每个表头收集数据行，并按“页内 / 页外（图框外）”分组。
+            # 要求：无视图框外的表。Creo 常在负坐标或图框外再输出一张完整底表，
+            # 它与页内视觉表是同一张 BOM 的不同编号，混用会产生重复/错位。
+            # 因此只要页内存在 BOM 表，就完全忽略页外的表；
+            # 仅当页内一张 BOM 表都没有时，才退回页外表兜底。
+            in_page = []
+            off_page = []
+            for h in headers:
+                data = _collect_data_rows_for_header(h, word_rows)
+                if len(data) < 2:
+                    continue
+                x0, x1 = h["x_range"]
+                overlaps = (x1 > page_bbox[0]) and (x0 < page_bbox[2])
+                (in_page if overlaps else off_page).append((h, data))
 
-    raise BomTableNotFound("未在 PDF 中找到 BOM 表头（序号/代号/名称/数量…）：%s" % path)
+            def _layer_rows(tables):
+                rows = []
+                for _h, data in tables:
+                    rows.extend(data)
+                return rows
+
+            if in_page:
+                # 页内表优先，图框外一律不看
+                all_data.extend(_layer_rows(in_page))
+            elif off_page:
+                # 兜底：整页没有任何页内 BOM 表时，才使用图框外的底表
+                all_data.extend(_layer_rows(off_page))
+
+        if all_data:
+            all_data = _post_process_rows(all_data)
+            all_data = _dedupe_bom_rows(all_data)
+            return [list(PDF_HEADER_ROW)] + all_data
+
+    raise BomTableNotFound(
+        "未在 PDF 中找到 BOM 表头（序号/代号/名称/数量…）：%s" % path)
 
 
 def load_csv_rows(path: Path):
@@ -645,11 +1166,7 @@ def main(argv=None) -> int:
     except RuntimeError as exc:
         print("[error] %s" % exc, file=sys.stderr)
         return 1
-    try:
-        builder.write(out, src.stem, args.level, excel=args.excel)
-    except RuntimeError as exc:
-        print("[error] %s" % exc, file=sys.stderr)
-        return 1
+    builder.write(out, src.stem, args.level, excel=args.excel)
 
     print("Generated: %s" % out)
     print("  Top: %s (level %d)" % (src.stem, args.level))
