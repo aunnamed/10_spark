@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOM 差异比对 · 图纸处理工具集</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">BOM 差异比对<span class="version">diffbom</span></div>
+    <a class="back" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main>
+  <header><h1>BOM 差异比对</h1></header>
+
+  <section class="panel">
+    <div class="path-pair">
+      <div class="path-row">
+        <div class="path-wrap">
+          <input class="text-input" id="left" type="text"
+                 placeholder="旧版 BOM（CSV 或 Excel）。例如 E:\BOM\旧版\A0001_bom.xlsx"
+                 autocomplete="off" spellcheck="false">
+        </div>
+        <button class="btn secondary" id="leftBtn" type="button">浏览…</button>
+      </div>
+      <span class="path-swap" aria-hidden="true">⇄</span>
+      <div class="path-row">
+        <div class="path-wrap">
+          <input class="text-input" id="right" type="text"
+                 placeholder="新版 BOM（CSV 或 Excel）。例如 E:\BOM\新版\A0001_bom.xlsx"
+                 autocomplete="off" spellcheck="false">
+        </div>
+        <button class="btn secondary" id="rightBtn" type="button">浏览…</button>
+      </div>
+    </div>
+    <div class="actions right">
+      <button class="btn" id="runBtn" type="button" disabled>开始比对</button>
+    </div>
+    <p class="status" id="status" hidden></p>
+  </section>
+
+  <section id="results" hidden>
+    <div class="results-head">
+      <h2>比对结果</h2>
+      <span id="resultsMeta"></span>
+    </div>
+    <div class="actions right" style="margin-top:0">
+      <a class="btn" id="reportLink" href="#" target="_blank" rel="noopener" hidden>打开对比报告</a>
+    </div>
+    <div class="table-wrap" id="diffWrap" hidden>
+      <table class="plain">
+        <thead><tr><th>工作表</th><th>单元格</th><th>类型</th><th>旧版内容</th><th>新版内容</th></tr></thead>
+        <tbody id="diffRows"></tbody>
+      </table>
+    </div>
+    <pre class="log" id="log" hidden></pre>
+  </section>
+</main>
+
+<script src="/assets/complete.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const status = $('status');
+  const results = $('results');
+  const runBtn = $('runBtn');
+
+  function updateButton() {
+    runBtn.disabled = !$('left').value.trim() || !$('right').value.trim();
+  }
+
+  function resetResults() {
+    results.hidden = true;
+    $('resultsMeta').textContent = '';
+    $('reportLink').hidden = true;
+    $('reportLink').href = '#';
+    $('diffWrap').hidden = true;
+    $('diffRows').replaceChildren();
+    $('log').textContent = '';
+    $('log').hidden = true;
+  }
+
+  function renderDifferences(items) {
+    const rows = $('diffRows');
+    rows.replaceChildren();
+    $('diffWrap').hidden = !items.length;
+    items.forEach((item) => {
+      const tr = document.createElement('tr');
+      [item.sheet, item.cell, item.kind, item.left, item.right].forEach((value) => {
+        const td = document.createElement('td');
+        td.textContent = value || '';
+        tr.appendChild(td);
+      });
+      rows.appendChild(tr);
+    });
+  }
+
+  async function choose(targetId, title) {
+    try {
+      const path = await pickPath({
+        kind: 'file',
+        title,
+        filetypes: [
+          ['BOM 文件', '*.csv *.xlsx *.xlsm'],
+          ['Excel 文件', '*.xlsx *.xlsm'],
+          ['CSV 文件', '*.csv'],
+          ['所有文件', '*.*'],
+        ],
+        start: $(targetId).value,
+      });
+      if (path) $(targetId).value = path;
+      hideStatus();
+      updateButton();
+    } catch (error) {
+      showStatus(error.message, true);
+    }
+  }
+
+  $('leftBtn').addEventListener('click', () => choose('left', '选择旧版 BOM'));
+  $('rightBtn').addEventListener('click', () => choose('right', '选择新版 BOM'));
+  ['left', 'right'].forEach((id) => {
+    $(id).addEventListener('input', updateButton);
+    attachComplete($(id), 'bom-compare');
+  });
+
+  runBtn.addEventListener('click', async () => {
+    let destDir = '';
+    try {
+      destDir = await pickPath({
+        kind: 'dir',
+        title: '选择报告保存位置',
+        start: $('left').value,
+      });
+    } catch (error) {
+      showStatus(error.message, true);
+      return;
+    }
+    if (!destDir) return;
+
+    resetResults();
+    runBtn.disabled = true;
+    runBtn.textContent = '比对中…';
+    showProgress();
+    showStatus('正在比对，请稍候…');
+    try {
+      const data = await postJson('api/run', {
+        left: $('left').value,
+        right: $('right').value,
+        dest_dir: destDir,
+      });
+      const summary = data.summary;
+      $('resultsMeta').textContent = `共比较 ${summary.compared_cells} 个单元格 · 发现 ${summary.diff_cells} 处差异`;
+      renderDifferences(data.differences || []);
+      if (data.report_url) {
+        $('reportLink').href = data.report_url;
+        $('reportLink').hidden = false;
+      }
+      $('log').textContent = data.log || '';
+      results.hidden = false;
+      if (data.same) showStatus('比对完成：两个 BOM 内容一致。', false);
+      else showStatus('比对完成：发现内容差异。', false);
+    } catch (error) {
+      resetResults();
+      showStatus(error.message, true);
+    } finally {
+      hideProgress();
+      runBtn.textContent = '开始比对';
+      updateButton();
+    }
+  });
+
+  function showStatus(message, isError = false) {
+    status.textContent = message;
+    status.hidden = false;
+    status.classList.toggle('error', isError);
+    status.classList.toggle('ok', !isError);
+  }
+
+  function hideStatus() {
+    status.hidden = true;
+    status.classList.remove('error', 'ok');
+  }
+</script>
+</body>
+</html>

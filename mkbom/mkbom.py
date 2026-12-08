@@ -89,6 +89,7 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -99,6 +100,7 @@ START_ROW = 1          # 0-based: skip the header row
 START_COL = 1          # 0-based: start from col1 (Part No.)
 
 ENCODINGS = ("utf-8-sig", "gbk", "gb18030", "utf-8", "big5")
+NUMBER_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
 
 # PDF 表头别名：匹配时忽略空白与常见标点，因此这里也写成规范化的形式
 HEADER_ALIASES = {
@@ -516,7 +518,7 @@ class BomBuilder:
             self.expand(cands[0], level + 1, stack)
 
     # ---- write output ---------------------------------------------
-    def write(self, out: Path, root_name: str, root_level: int):
+    def write(self, out: Path, root_name: str, root_level: int, excel: bool = False):
         # Unified level column count: use the deepest prefix in the whole tree
         width = max((len(p) for p, _ in self.rows), default=1)
         width = max(width, 1)
@@ -525,28 +527,64 @@ class BomBuilder:
         body_cols = max(body_cols, COLUMNS - 1)
         target = width + body_cols
 
-        header = [""] * width + HEADER[1:] + [""] * (body_cols - (COLUMNS - 1))
-        root_row = ([str(root_level)] + [""] * (width - 1)
-                    + [self._convert(self.start_col, root_name)]
-                    + [""] * (body_cols - 1))
+        rows = [
+            [""] * width + HEADER[1:] + [""] * (body_cols - (COLUMNS - 1)),
+            ([str(root_level)] + [""] * (width - 1)
+             + [self._convert(self.start_col, root_name)]
+             + [""] * (body_cols - 1)),
+        ]
+        for prefix, body in self.rows:
+            # Pad missing level columns on the left of Part No. to keep it vertically aligned
+            row = prefix + [""] * (width - len(prefix)) + body
+            if len(row) < target:
+                row += [""] * (target - len(row))
+            rows.append(row)
 
+        if excel:
+            self._write_excel(out, rows)
+            return
         with out.open("w", encoding="utf-8-sig", newline="") as fh:
             writer = csv.writer(fh, lineterminator="\n")
-            writer.writerow(header)
-            writer.writerow(root_row)
-            for prefix, body in self.rows:
-                # Pad missing level columns on the left of Part No. to keep it vertically aligned
-                row = prefix + [""] * (width - len(prefix)) + body
-                if len(row) < target:
-                    row += [""] * (target - len(row))
-                writer.writerow(row)
+            writer.writerows(rows)
+
+    @staticmethod
+    def _excel_value(value):
+        """纯数字写成数值；带前导零的编号仍按文本保留。"""
+        if not isinstance(value, str):
+            return value
+        text = value.strip()
+        if not NUMBER_RE.fullmatch(text):
+            return value
+        integer = text.lstrip("+-").split(".", 1)[0]
+        if len(integer) > 1 and integer.startswith("0"):
+            return value
+        return float(text) if "." in text else int(text)
+
+    @staticmethod
+    def _write_excel(out: Path, rows):
+        """数字使用数值类型，文本避免被识别成公式。"""
+        try:
+            from openpyxl import Workbook
+        except ImportError as exc:
+            raise RuntimeError("Excel 输出需要 openpyxl，请运行 pip install openpyxl") from exc
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "BOM"
+        for row in rows:
+            sheet.append([BomBuilder._excel_value(value) for value in row])
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
+        workbook.save(out)
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="mkbom.py",
         description="Recursively generate a hierarchical BOM from a BOM PDF or a parts list CSV "
-                    "(output <name>_bom.csv)",
+                    "(output <name>_bom.csv, or <name>_bom.xlsx with --excel)",
     )
     parser.add_argument("src_file", help="top-level parts list, e.g. A0001.pdf or reducer.csv")
     parser.add_argument("-l", "--level", type=int, default=0,
@@ -558,7 +596,9 @@ def main(argv=None) -> int:
     parser.add_argument("--page", type=int, default=0,
                         help="BOM table page for PDF input, 1-based; default 0 = auto-detect")
     parser.add_argument("-o", "--output", default=None,
-                        help="output file name, default <name>_bom.csv")
+                        help="output file name, default <name>_bom.csv or <name>_bom.xlsx")
+    parser.add_argument("--excel", action="store_true",
+                        help="write an Excel .xlsx workbook instead of CSV")
     parser.add_argument("-c", "--col", type=int, default=START_COL,
                         help="starting column, 0-based, default 1 (skip the 1st column and start from \"Part No.\")")
     parser.add_argument("-r", "--row", type=int, default=START_ROW,
@@ -586,7 +626,8 @@ def main(argv=None) -> int:
         parser.error("only .pdf or .csv is supported: %s" % src)
 
     pattern = args.pattern or ("{col1}.pdf" if src.suffix.lower() == ".pdf" else "{col1}.csv")
-    out = Path(args.output).expanduser() if args.output else src.with_name(src.stem + "_bom.csv")
+    suffix = "_bom.xlsx" if args.excel else "_bom.csv"
+    out = Path(args.output).expanduser() if args.output else src.with_name(src.stem + suffix)
 
     if src.suffix.lower() == ".csv" and args.col > 0:
         first = load_rows(src)
@@ -604,7 +645,11 @@ def main(argv=None) -> int:
     except RuntimeError as exc:
         print("[error] %s" % exc, file=sys.stderr)
         return 1
-    builder.write(out, src.stem, args.level)
+    try:
+        builder.write(out, src.stem, args.level, excel=args.excel)
+    except RuntimeError as exc:
+        print("[error] %s" % exc, file=sys.stderr)
+        return 1
 
     print("Generated: %s" % out)
     print("  Top: %s (level %d)" % (src.stem, args.level))

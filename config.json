@@ -2,7 +2,7 @@
   "_说明": "功能模块配置文件。增减功能模块请编辑 modules 数组：id 唯一；entry 为脚本、web 为 Web 接口、page 为页面，均相对本文件；version 为脚本版本号；enabled=false 可临时隐藏。修改后需重启 server.py 生效。server 与 update 两项属于本机设置，在线更新时会被保留。",
   "site_title": "图纸处理工具集",
   "site_subtitle": "PDF 与 BOM 批处理工具，全部在本机运行，文件不会上传到外部网络。",
-  "version": "1.2.0",
+  "version": "1.7.1",
   "core_files": [
     "server.py",
     "webcore.py",
@@ -66,12 +66,22 @@
     {
       "id": "mkbom",
       "name": "BOM 汇总",
-      "description": "从组件 PDF 图纸或 CSV 清单生成 BOM 表。",
-      "version": "1.3.0",
+      "description": "从组件 PDF 图纸或 CSV 清单生成 BOM 表，支持 Excel 输出。",
+      "version": "1.4.1",
       "enabled": true,
       "entry": "mkbom/mkbom.py",
       "web": "mkbom/web.py",
       "page": "mkbom/index.html"
+    },
+    {
+      "id": "diffbom",
+      "name": "BOM 差异比对",
+      "description": "比较 CSV 或 Excel BOM 的内容差异，生成 HTML 对比报告。",
+      "version": "1.4.1",
+      "enabled": true,
+      "entry": "diffbom/diffbom.py",
+      "web": "diffbom/web.py",
+      "page": "diffbom/index.html"
     }
   ]
 }

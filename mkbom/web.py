@@ -1,4 +1,4 @@
-"""mkbom 的 Web 接口：固定使用默认参数调用 main()，输出 <名称>_bom.csv。"""
+"""mkbom 的 Web 接口：固定使用默认参数调用 main()，默认输出 Excel。"""
 
 from __future__ import annotations
 
@@ -35,7 +35,8 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
     if not dest.is_dir():
         raise ValueError("保存位置必须是文件夹。")
     dest = dest.resolve()
-    out_path = dest / (src.stem + "_bom.csv")
+    excel = payload.get("excel", True) is not False
+    out_path = dest / (src.stem + ("_bom.xlsx" if excel else "_bom.csv"))
 
     pattern = "{col1}.pdf" if src.suffix.lower() == ".pdf" else "{col1}.csv"
     argv = [
@@ -47,6 +48,8 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
         "-d", "30",
         "-o", str(out_path),
     ]
+    if excel:
+        argv.append("--excel")
     with webcore.capture_output() as (out, err):
         try:
             code = core.main(argv)

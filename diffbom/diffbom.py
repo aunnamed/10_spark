@@ -1,0 +1,428 @@
+"""比较两个 CSV/XLSX BOM 文件的内容，不比较字体、颜色等格式。"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import difflib
+import html
+import sys
+from datetime import date, datetime, time
+from pathlib import Path
+
+ENCODINGS = ("utf-8-sig", "gbk", "gb18030", "utf-8", "big5")
+SUPPORTED_SUFFIXES = {".csv", ".xlsx", ".xlsm"}
+
+
+def _text(value) -> str:
+    """统一 CSV 与 Excel 的单元格表示，避免数字 1 与文本 1 被误判。"""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else format(value, ".15g")
+    return str(value).replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _trim(rows) -> list[list[str]]:
+    """去掉末尾空白行列，避免仅由格式产生的使用区域影响比较。"""
+    result = [[_text(value) for value in row] for row in rows]
+    while result and not any(result[-1]):
+        result.pop()
+    width = max((len(row) for row in result), default=0)
+    while width and all(len(row) < width or not row[width - 1] for row in result):
+        width -= 1
+    return [row[:width] + [""] * (width - len(row)) for row in result]
+
+
+def _load_csv(path: Path) -> dict[str, list[list[str]]]:
+    for encoding in ENCODINGS:
+        try:
+            with path.open("r", encoding=encoding, newline="") as handle:
+                return {"CSV": _trim(csv.reader(handle))}
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f"无法识别 CSV 编码，请另存为 UTF-8 或 GBK：{path}")
+
+
+def _load_excel(path: Path) -> dict[str, list[list[str]]]:
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise RuntimeError("读取 Excel 需要 openpyxl，请运行 pip install openpyxl") from exc
+
+    # 比较公式本身而非缓存结果，避免文件未由 Excel 重算时读到空值
+    workbook = load_workbook(path, read_only=True, data_only=False)
+    try:
+        return {
+            sheet.title: _trim(sheet.iter_rows(values_only=True))
+            for sheet in workbook.worksheets
+        }
+    finally:
+        workbook.close()
+
+
+def load_bom(path: Path) -> dict[str, list[list[str]]]:
+    path = path.expanduser().resolve()
+    if not path.is_file():
+        raise ValueError(f"文件不存在：{path}")
+    suffix = path.suffix.lower()
+    if suffix not in SUPPORTED_SUFFIXES:
+        raise ValueError("仅支持 .csv、.xlsx、.xlsm 文件。")
+    if suffix == ".csv":
+        return _load_csv(path)
+    return _load_excel(path)
+
+
+def _aligned_differences(sheet: dict) -> list[dict]:
+    """只统计对齐后的实际内容差异，不把后续相同行的位移计入。"""
+    from openpyxl.utils import get_column_letter
+
+    differences = []
+    for row in sheet["rows"]:
+        row_number = row["left_number"] or row["right_number"]
+        for col_index in range(sheet["width"]):
+            if not (row["left_diff"][col_index] or row["right_diff"][col_index]):
+                continue
+            old = row["left"][col_index]
+            new = row["right"][col_index]
+            kind = "修改" if old and new else ("新增内容" if new else "删除内容")
+            column_number = sheet["left_columns"][col_index] or sheet["right_columns"][col_index]
+            differences.append({
+                "sheet": sheet["name"],
+                "cell": f"{get_column_letter(column_number)}{row_number}",
+                "kind": kind,
+                "left": old,
+                "right": new,
+            })
+    return differences
+
+
+def _lcs_pairs(left: list[str], right: list[str]) -> list[tuple[int, int]]:
+    """稳定匹配重复表头：优先对齐靠前的空列，将新增空列留在空列组末尾。"""
+    left_count, right_count = len(left), len(right)
+    lengths = [[0] * (right_count + 1) for _ in range(left_count + 1)]
+    for left_index in range(left_count - 1, -1, -1):
+        for right_index in range(right_count - 1, -1, -1):
+            if left[left_index] == right[right_index]:
+                lengths[left_index][right_index] = lengths[left_index + 1][right_index + 1] + 1
+            else:
+                lengths[left_index][right_index] = max(
+                    lengths[left_index + 1][right_index], lengths[left_index][right_index + 1],
+                )
+    pairs = []
+    left_index = right_index = 0
+    while left_index < left_count and right_index < right_count:
+        if left[left_index] == right[right_index]:
+            pairs.append((left_index, right_index))
+            left_index += 1
+            right_index += 1
+        elif lengths[left_index + 1][right_index] > lengths[left_index][right_index + 1]:
+            left_index += 1
+        else:
+            right_index += 1
+    return pairs
+
+
+def _align_sheet(name: str, left: list[list[str]], right: list[list[str]]) -> dict:
+    """先对齐列再对齐行，行列增删均在另一侧留下灰色占位。"""
+    left_width = max((len(row) for row in left), default=0)
+    right_width = max((len(row) for row in right), default=0)
+    left_signatures = [
+        tuple(row[col] if col < len(row) else "" for row in left)
+        for col in range(left_width)
+    ]
+    right_signatures = [
+        tuple(row[col] if col < len(row) else "" for row in right)
+        for col in range(right_width)
+    ]
+    left_headers = [signature[0] if signature else "" for signature in left_signatures]
+    right_headers = [signature[0] if signature else "" for signature in right_signatures]
+    # BOM 通常有表头；优先按表头匹配列，避免新增行改变整列签名后无法对齐
+    has_headers = any(left_headers) or any(right_headers)
+    pairs = _lcs_pairs(
+        left_headers if has_headers else left_signatures,
+        right_headers if has_headers else right_signatures,
+    )
+    column_map = []
+    previous_left = previous_right = -1
+    for left_index, right_index in [*pairs, (left_width, right_width)]:
+        left_gap = list(range(previous_left + 1, left_index))
+        right_gap = list(range(previous_right + 1, right_index))
+        for offset in range(max(len(left_gap), len(right_gap))):
+            column_map.append((
+                left_gap[offset] if offset < len(left_gap) else None,
+                right_gap[offset] if offset < len(right_gap) else None,
+            ))
+        if left_index < left_width and right_index < right_width:
+            column_map.append((left_index, right_index))
+        previous_left, previous_right = left_index, right_index
+    if not column_map:
+        column_map = [(None, None)]
+
+    left_map = [item[0] for item in column_map]
+    right_map = [item[1] for item in column_map]
+    common_columns = [index for index, pair in enumerate(column_map) if all(value is not None for value in pair)]
+
+    def project(row, mapping):
+        return [
+            row[index] if index is not None and index < len(row) else ""
+            for index in mapping
+        ]
+
+    projected_left = [project(row, left_map) for row in left]
+    projected_right = [project(row, right_map) for row in right]
+    # 行匹配只看两侧共有的列，避免新增列让整列后续内容被误判为行变化
+    left_keys = [tuple(row[col] for col in common_columns) for row in projected_left]
+    right_keys = [tuple(row[col] for col in common_columns) for row in projected_right]
+    matcher = difflib.SequenceMatcher(None, left_keys, right_keys, autojunk=False)
+    aligned = []
+    width = len(column_map)
+    for _tag, left_start, left_end, right_start, right_end in matcher.get_opcodes():
+        block = max(left_end - left_start, right_end - right_start)
+        for offset in range(block):
+            left_index = left_start + offset
+            right_index = right_start + offset
+            has_left = left_index < left_end
+            has_right = right_index < right_end
+            left_row = projected_left[left_index] if has_left else [""] * width
+            right_row = projected_right[right_index] if has_right else [""] * width
+            left_diff = [
+                has_left and left_map[col] is not None and left_row[col] != right_row[col]
+                for col in range(width)
+            ]
+            right_diff = [
+                has_right and right_map[col] is not None and right_row[col] != left_row[col]
+                for col in range(width)
+            ]
+            aligned.append({
+                "left_number": left_index + 1 if has_left else None,
+                "right_number": right_index + 1 if has_right else None,
+                "left": left_row,
+                "right": right_row,
+                "left_diff": left_diff,
+                "right_diff": right_diff,
+            })
+    return {
+        "name": name,
+        "width": width,
+        "left_columns": [index + 1 if index is not None else None for index in left_map],
+        "right_columns": [index + 1 if index is not None else None for index in right_map],
+        "rows": aligned,
+    }
+
+
+def compare_files(left_path: Path, right_path: Path) -> dict:
+    left_path = Path(left_path)
+    right_path = Path(right_path)
+    left = load_bom(left_path)
+    right = load_bom(right_path)
+    differences = []
+    sheets = []
+    compared_cells = 0
+
+    # 双方都是单工作表时直接比较内容，允许 CSV 与 XLSX 互比
+    if len(left) == 1 and len(right) == 1:
+        left_name, left_rows = next(iter(left.items()))
+        right_name, right_rows = next(iter(right.items()))
+        name = left_name if left_name == right_name else f"{left_name} ↔ {right_name}"
+        sheet = _align_sheet(name, left_rows, right_rows)
+        sheets.append(sheet)
+        compared_cells += max(len(left_rows), len(right_rows)) * sheet["width"]
+        differences.extend(_aligned_differences(sheet))
+    else:
+        for name in dict.fromkeys([*left, *right]):
+            left_rows = left.get(name, [])
+            right_rows = right.get(name, [])
+            sheets.append(_align_sheet(name, left_rows, right_rows))
+            if name not in left:
+                differences.append({
+                    "sheet": name, "cell": "—", "kind": "仅新版有工作表",
+                    "left": "", "right": "存在",
+                })
+                continue
+            if name not in right:
+                differences.append({
+                    "sheet": name, "cell": "—", "kind": "仅旧版有工作表",
+                    "left": "存在", "right": "",
+                })
+                continue
+            sheet = sheets[-1]
+            compared_cells += max(len(left_rows), len(right_rows)) * sheet["width"]
+            differences.extend(_aligned_differences(sheet))
+
+    return {
+        "same": not differences,
+        "summary": {
+            "left_file": left_path.name,
+            "right_file": right_path.name,
+            "left_sheets": len(left),
+            "right_sheets": len(right),
+            "compared_cells": compared_cells,
+            "diff_cells": len(differences),
+        },
+        "differences": differences,
+        "sheets": sheets,
+    }
+
+
+def build_html(result: dict) -> str:
+    """左右分屏显示完整 BOM，容器尺寸与滚动位置保持同步。"""
+    from openpyxl.utils import get_column_letter
+
+    summary = result["summary"]
+
+    def escape(value) -> str:
+        return html.escape("" if value is None else str(value))
+
+    def render_table(sheet: dict, side: str) -> str:
+        columns = "".join(
+            '<th class="placeholder"></th>' if number is None
+            else f"<th>{get_column_letter(number)}</th>"
+            for number in sheet[f"{side}_columns"]
+        )
+        number_key = f"{side}_number"
+        diff_key = f"{side}_diff"
+        diff_class = "diff-old" if side == "left" else "diff-new"
+        body = []
+        for row in sheet["rows"]:
+            placeholder = row[number_key] is None
+            number_class = "row-number placeholder" if placeholder else (
+                f"row-number {diff_class}" if any(row[diff_key]) else "row-number"
+            )
+            cells = "".join(
+                f'<td class="{"placeholder" if placeholder or column is None else (diff_class if diff else "")}">'
+                f'{escape(value)}</td>'
+                for value, diff, column in zip(row[side], row[diff_key], sheet[f"{side}_columns"])
+            )
+            body.append(
+                f'<tr><td class="{number_class}">{escape(row[number_key])}</td>{cells}</tr>'
+            )
+        return (
+            '<div class="table-wrap"><table><thead><tr><th class="row-number">行</th>'
+            f"{columns}</tr></thead><tbody>{''.join(body)}</tbody></table></div>"
+        )
+
+    def render_sheet(sheet: dict) -> str:
+        return f"""<section class="sheet">
+<h2>{escape(sheet['name'])}</h2>
+<div class="split">
+  <div class="pane"><div class="pane-title">{escape(summary['left_file'])}</div>{render_table(sheet, 'left')}</div>
+  <div class="pane"><div class="pane-title">{escape(summary['right_file'])}</div>{render_table(sheet, 'right')}</div>
+</div></section>"""
+
+    notice = (
+        '<div class="same-note">两个 BOM 内容一致，没有发现差异。</div>'
+        if result["same"] else ""
+    )
+    content = notice + "".join(render_sheet(sheet) for sheet in result["sheets"])
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOM 内容对比报告</title>
+<style>
+* {{ box-sizing: border-box; }}
+body {{ margin: 0; background: #f4f5f7; color: #1f2937; font: 14px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif; }}
+main {{ padding: 24px 24px 48px; }}
+h1 {{ margin: 0 0 6px; font-size: 25px; }}
+.subtitle {{ color: #6b7280; margin-bottom: 20px; font-size: 13px; }}
+.same-note {{ margin-bottom: 16px; color: #15803d; font-size: 16px; }}
+.sheet {{ margin-top: 24px; }}
+.sheet h2 {{ margin: 0 0 8px; font-size: 18px; }}
+.split {{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }}
+.pane {{ min-width: 0; }}
+.pane-title {{ margin: 0 0 7px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }}
+.table-wrap {{ width: 100%; height: 62vh; min-width: 240px; min-height: 180px; overflow: auto; resize: both; background: #fff; border: 1px solid #d7dce2; border-radius: 8px; }}
+table {{ width: max-content; min-width: 100%; border-collapse: collapse; table-layout: auto; }}
+th, td {{ padding: 7px 10px; border-right: 1px solid #edf0f2; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: top; }}
+th {{ position: sticky; top: 0; z-index: 1; background: #f9fafb; color: #4b5563; font-size: 12px; text-align: center; white-space: nowrap; }}
+td {{ min-width: 90px; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }}
+.row-number {{ width: 48px; min-width: 48px; max-width: 48px; text-align: right; color: #6b7280; font-family: Consolas, monospace; background: #f9fafb; }}
+.diff-old {{ background: #dcfce7; color: #166534; font-weight: 600; }}
+.diff-new {{ background: #fee2e2; color: #b91c1c; font-weight: 600; }}
+.placeholder {{ background: #e5e7eb; color: transparent; }}
+</style>
+</head>
+<body><main>
+<h1>BOM 内容对比报告</h1>
+<div class="subtitle">生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} · 仅比较内容，不比较格式 · 灰色行/列用于对齐 · 拖动表格右下角可同步调整两侧尺寸</div>
+{content}
+</main>
+<script>
+document.querySelectorAll('.sheet').forEach((sheet) => {{
+  const areas = sheet.querySelectorAll('.table-wrap');
+  if (areas.length !== 2) return;
+  let resizing = false;
+  const observer = new ResizeObserver((entries) => {{
+    if (resizing) return;
+    for (const entry of entries) {{
+      const source = entry.target;
+      const target = source === areas[0] ? areas[1] : areas[0];
+      const sourceRect = source.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      if (Math.abs(sourceRect.width - targetRect.width) < 2 &&
+          Math.abs(sourceRect.height - targetRect.height) < 2) continue;
+      resizing = true;
+      target.style.width = sourceRect.width + 'px';
+      target.style.height = sourceRect.height + 'px';
+      requestAnimationFrame(() => {{ resizing = false; }});
+      break;
+    }}
+  }});
+  areas.forEach((area) => observer.observe(area));
+
+  let scrolling = false;
+  areas.forEach((area) => {{
+    area.addEventListener('scroll', () => {{
+      if (scrolling) return;
+      const target = area === areas[0] ? areas[1] : areas[0];
+      scrolling = true;
+      target.scrollLeft = area.scrollLeft;
+      target.scrollTop = area.scrollTop;
+      requestAnimationFrame(() => {{ scrolling = false; }});
+    }});
+  }});
+}});
+</script>
+</body></html>"""
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="diffbom.py", description="比较两个 BOM 文件的内容差异")
+    parser.add_argument("left", help="旧版 BOM，支持 CSV/XLSX/XLSM")
+    parser.add_argument("right", help="新版 BOM，支持 CSV/XLSX/XLSM")
+    parser.add_argument("-o", "--report", help="同时生成 HTML 对比报告")
+    args = parser.parse_args(argv)
+
+    try:
+        result = compare_files(Path(args.left), Path(args.right))
+        if args.report:
+            report = Path(args.report).expanduser()
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(build_html(result), encoding="utf-8")
+    except Exception as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 2
+
+    summary = result["summary"]
+    print(f"旧版：{summary['left_file']}")
+    print(f"新版：{summary['right_file']}")
+    if args.report:
+        print(f"报告：{Path(args.report).expanduser().resolve()}")
+    if result["same"]:
+        print("内容一致，没有发现差异。")
+        return 0
+
+    print(f"发现 {summary['diff_cells']} 处内容差异：")
+    for item in result["differences"]:
+        print(f"[{item['sheet']}] {item['cell']} {item['kind']}：{item['left']} -> {item['right']}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

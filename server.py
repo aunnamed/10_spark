@@ -295,7 +295,8 @@ def fs_complete(raw: str, kind: str = "dir") -> list[dict]:
             if Path(f"{letter}:\\").exists()
         ]
     suffixes = {"pdf": {".pdf"}, "csv": {".csv"},
-                "bom": {".pdf", ".csv"}}.get(kind)
+                "bom": {".pdf", ".csv"},
+                "bom-compare": {".csv", ".xlsx", ".xlsm"}}.get(kind)
     normalized = raw.replace("/", "\\")
     if normalized.endswith("\\"):
         base, prefix = normalized, ""

@@ -61,7 +61,7 @@ function attachComplete(input, kind) {
   let timer = null;
   let suppress = false;
 
-  const tagText = { pdf: 'PDF', csv: 'CSV', bom: 'PDF/CSV' };
+  const tagText = { pdf: 'PDF', csv: 'CSV', bom: 'PDF/CSV', 'bom-compare': 'BOM' };
 
   function close() {
     if (list) list.remove();

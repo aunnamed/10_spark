@@ -10,7 +10,8 @@
 | **diffpdf** | 逐页渲染并比较两个 PDF，生成可批注的 HTML 差异报告；也支持 CSV 清单批量比对。 |
 | **addtrialmark** | 批量为 PDF 加盖或删除红色「试做图纸」印章。 |
 | **renamepdf** | 为 PDF 图纸增加或删除文件名前后缀。 |
-| **mkbom** | 从 BOM PDF 图纸或 CSV 清单读取零件表，递归展开生成多层级 BOM 表。 |
+| **mkbom** | 从 BOM PDF 图纸或 CSV 清单读取零件表，递归展开生成多层级 BOM 表，支持 CSV / Excel 输出。 |
+| **diffbom** | 比较两个 CSV 或 Excel BOM 文件的内容差异，生成可在浏览器打开的 HTML 对比报告。 |
 
 ## 环境要求
 
@@ -19,7 +20,7 @@
 - 依赖：
 
   ```powershell
-  pip install pymupdf typer pillow numpy pdfplumber
+  pip install pymupdf typer pillow numpy pdfplumber openpyxl
   ```
 
 ## 启动
@@ -73,6 +74,7 @@ diffpdf/           PDF 差异比对
 addtrialmark/      PDF 加盖试做印章
 renamepdf/         PDF 批量重命名
 mkbom/             BOM 汇总
+diffbom/           BOM 内容差异比对
 temp/              运行时临时文件（不进 Git）
 reports/           默认差异报告输出目录（不进 Git）
 ```

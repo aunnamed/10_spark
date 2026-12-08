@@ -5,7 +5,7 @@
 ## 项目概览
 
 - 本机运行的 Web 工具集：`server.py` 提供 HTTP 服务，浏览器访问 `http://127.0.0.1:8000`。
-- 5 个功能模块，每个模块一个目录，包含命令行核心脚本、`web.py` 接口和 `index.html` 页面。
+- 6 个功能模块，每个模块一个目录，包含命令行核心脚本、`web.py` 接口和 `index.html` 页面。
 - 全部在本机处理，不上传文件；前端无构建步骤，是原生 HTML/CSS/JS。
 
 ## 运行与调试
@@ -29,6 +29,7 @@ config.json        站点信息、服务设置、更新源、模块清单
 web/               共享前端：home.html、style.css、complete.js
 pdf2png/           模块：核心脚本 + web.py + index.html
 diffpdf/
+diffbom/
 addtrialmark/
 renamepdf/
 mkbom/
@@ -68,7 +69,7 @@ mkbom/
 | `pickPath(options)` | 打开本机原生文件/目录选择框，返回路径；取消返回空串 |
 | `pickPaths(options)` | 多选文件，返回路径数组；支持 Ctrl/Shift 多选与鼠标框选 |
 | `openFolder(token)` | 打开处理后的输出文件夹 |
-| `attachComplete(input, kind)` | 路径输入自动补全，`kind` 为 `pdf` / `csv` |
+| `attachComplete(input, kind)` | 路径输入自动补全，`kind` 为 `pdf` / `csv` / `bom` / `bom-compare` |
 | `showProgress()` / `hideProgress()` | 顶部加载进度条 |
 
 约定：每个主处理请求开始前调用 `showProgress()`，并在 `finally` 中调用 `hideProgress()`，避免异常后进度条残留。
