@@ -117,7 +117,7 @@ PDF_HEADER_ROW = ["序号", "代号", "名称", "数量", "单位", "备注"]
 # 序号可能是纯数字，也可能是 D1、D2 这类带前缀的编号
 _ID_RE = re.compile(r"[A-Za-z]{0,3}\d{1,3}")
 
-# 常见单位：pdfplumber 有时把单位和备注文字并成一个词，需要从备注里剥出来
+# 常见单位：PDF 文本层有时把单位和备注文字并成一个词，需要从备注里剥出来
 _UNIT_TOKENS = ("个", "件", "套", "pcs", "pc", "g", "kg", "mg", "mm", "cm", "m",
                 "ml", "l", "卷", "根", "条", "块", "片")
 
@@ -420,7 +420,7 @@ def _clean_row(raw_row):
         if c is None:
             cells.append("")
             continue
-        # pdfplumber 把合并单元格/跨行续行用 \n 拼起来，改成空格
+        # 合并单元格/跨行续行有时用 \n 拼接，改成空格
         cells.append(re.sub(r"\s+", " ", str(c)).strip())
     return cells
 
@@ -903,7 +903,7 @@ def _post_process_rows(data_rows):
                 if digits:
                     row[3] = digits[0]
 
-        # 单位被 pdfplumber 并到备注词头（如“个线缆图中未表示”）：
+        # 单位被文本层并到备注词头（如“个线缆图中未表示”）：
         # 单位列空且备注以已知单位开头时，把前缀剥到单位列
         if not row[4] and row[5]:
             for unit in _UNIT_TOKENS:
@@ -916,50 +916,96 @@ def _post_process_rows(data_rows):
     return fixed
 
 
+def _pdf_words(page, x_tol: float = 3.0, y_tol: float = 3.0):
+    """
+    提取一页的搜索文本词，行为与 pdfplumber.extract_words 对齐。
+
+    PyMuPDF 的 get_text("words") 会丢掉页面外的文字，而 Creo 常在负坐标
+    输出完整底表；get_texttrace() 能拿到全部字符（含不可见文字层）。
+    这里按“横排字符 → 聚行 → 行内按间距切词”重建词表：
+    - wmode=1（竖排）或带旋转的 span 丢弃，等价于 upright 过滤；
+    - 行内相邻字符间隙超过 x_tol 时切开，默认 3pt。
+    """
+    chars = []
+    for span in page.get_texttrace():
+        if span.get("wmode", 0) != 0:
+            continue
+        if abs(span.get("dir", (1.0, 0.0))[1]) > 1e-3:
+            continue
+        for code, _gid, _origin, bbox in span["chars"]:
+            ch = chr(code)
+            if not ch.strip():
+                continue
+            x0, y0, x1, y1 = bbox
+            chars.append((y0, x0, x1, y1, ch))
+
+    # 按 top 聚成行：与行首字符 top 相差不超过 y_tol 视为同一行
+    chars.sort(key=lambda c: (c[0], c[1]))
+    lines = []
+    for item in chars:
+        if lines and item[0] - lines[-1][0][0] <= y_tol:
+            lines[-1].append(item)
+        else:
+            lines.append([item])
+
+    words = []
+    for line in lines:
+        line.sort(key=lambda c: c[1])
+        cur = None
+        prev_x1 = None
+        for y0, x0, x1, y1, ch in line:
+            if cur is not None and x0 - prev_x1 <= x_tol:
+                cur["text"] += ch
+                cur["x1"] = max(cur["x1"], x1)
+                cur["top"] = min(cur["top"], y0)
+                cur["bottom"] = max(cur["bottom"], y1)
+            else:
+                cur = {"text": ch, "x0": x0, "x1": x1,
+                       "top": y0, "bottom": y1}
+                words.append(cur)
+            prev_x1 = x1
+    return words
+
+
 def load_pdf_rows(path: Path, page: int = 0):
     """
-    从 PDF 中提取 BOM 表，支持：
+    从 PDF 中提取 BOM 表（PyMuPDF 读取文字层），支持：
     - Creo 方案（曲线 + 搜索文本），用搜索文本的 x 坐标作为列锚点，
       再用表头的 x 范围隔离不同的 BOM 表（Creo 常在负坐标输出完整底表）
     - 一页多列长表（多表头）、多页续表，按阅读顺序合并并去重
     - 自动修复：名称尾数字错位到 qty 列、Creo D3/D4 风格 CJK 互换、噪声过滤
     """
     try:
-        import pdfplumber
-    except ImportError as exc:
-        raise RuntimeError("缺少依赖 pdfplumber，请先执行 pip install pdfplumber") from exc
+        import pymupdf
+    except ImportError:
+        try:
+            import fitz as pymupdf       # 旧版 PyMuPDF 只有 fitz 模块名
+        except ImportError as exc:
+            raise RuntimeError("缺少依赖 PyMuPDF，请先执行 pip install pymupdf") from exc
 
-    with pdfplumber.open(str(path)) as pdf:
+    doc = pymupdf.open(str(path))
+    try:
         if page > 0:
-            if page > len(pdf.pages):
-                raise RuntimeError("PDF 只有 %d 页，没有第 %d 页" % (len(pdf.pages), page))
-            pages = [pdf.pages[page - 1]]
+            if page > doc.page_count:
+                raise RuntimeError("PDF 只有 %d 页，没有第 %d 页" % (doc.page_count, page))
+            pages = [doc[page - 1]]
         else:
-            pages = pdf.pages
+            pages = [doc[i] for i in range(doc.page_count)]
 
         all_data = []                         # 合并所有页上的 BOM 数据行
-        any_bom_found = False
 
         for current in pages:
-            page_bbox = current.bbox
+            rect = current.rect
+            page_bbox = (rect.x0, rect.y0, rect.x1, rect.y1)
 
             # 取所有搜索文本，不过滤负坐标（Creo 常在负 x 输出完整底表）
-            try:
-                words = current.extract_words(
-                    use_text_flow=False, keep_blank_chars=False, extra_attrs=[])
-            except TypeError:
-                words = current.extract_words()
-            words = [
-                w for w in words
-                if w.get("upright", True) and w["text"].strip()
-            ]
+            words = _pdf_words(current)
             if not words:
                 continue
 
             headers, word_rows = _find_all_bom_headers(words)
             if not headers:
                 continue
-            any_bom_found = True
 
             # 为每个表头收集数据行，并按“页内 / 页外（图框外）”分组。
             # 要求：无视图框外的表。Creo 常在负坐标或图框外再输出一张完整底表，
@@ -996,6 +1042,8 @@ def load_pdf_rows(path: Path, page: int = 0):
             all_data = _post_process_rows(all_data)
             all_data = _dedupe_bom_rows(all_data)
             return [list(PDF_HEADER_ROW)] + all_data
+    finally:
+        doc.close()
 
     raise BomTableNotFound(
         "未在 PDF 中找到 BOM 表头（序号/代号/名称/数量…）：%s" % path)
