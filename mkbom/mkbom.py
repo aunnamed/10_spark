@@ -114,14 +114,6 @@ HEADER_ALIASES = {
 HEADER_FIELDS = ("id", "part", "name", "qty", "unit", "comment")
 PDF_HEADER_ROW = ["序号", "代号", "名称", "数量", "单位", "备注"]
 
-# 序号可能是纯数字，也可能是 D1、D2 这类带前缀的编号
-_ID_RE = re.compile(r"[A-Za-z]{0,3}\d{1,3}")
-
-# 常见单位：PDF 文本层有时把单位和备注文字并成一个词，需要从备注里剥出来
-_UNIT_TOKENS = ("个", "件", "套", "pcs", "pc", "g", "kg", "mg", "mm", "cm", "m",
-                "ml", "l", "卷", "根", "条", "块", "片")
-
-
 class BomTableNotFound(RuntimeError):
     """PDF 里没有可识别的 BOM 表头（子件图纸常见，按叶子零件处理）。"""
 
@@ -172,41 +164,6 @@ def _word_height(words) -> float:
     return _median(heights) or 10.0
 
 
-def _group_words_by_row(words):
-    """按词的中心 y 分行，返回 [(中心 y, [词...]), ...]，从上到下。"""
-    if not words:
-        return []
-    tol = max(_word_height(words) * 0.6, 2.0)
-    rows = []
-    for word in sorted(words, key=lambda w: (w["top"] + w["bottom"]) / 2):
-        center = (word["top"] + word["bottom"]) / 2
-        if rows and abs(center - rows[-1][0]) <= tol:
-            rows[-1][1].append(word)
-        else:
-            rows.append([center, [word]])
-    for _, items in rows:
-        items.sort(key=lambda w: w["x0"])
-    return rows
-
-
-def _merge_cells(words, gap):
-    """把同一行中紧挨着的词合并成一个表头单元格。"""
-    cells = []
-    for word in sorted(words, key=lambda w: w["x0"]):
-        if cells and word["x0"] - cells[-1]["x1"] <= gap:
-            cell = cells[-1]
-            cell["text"] += word["text"]
-            cell["x1"] = max(cell["x1"], word["x1"])
-            cell["top"] = min(cell["top"], word["top"])
-            cell["bottom"] = max(cell["bottom"], word["bottom"])
-        else:
-            cells.append({
-                "text": word["text"], "x0": word["x0"], "x1": word["x1"],
-                "top": word["top"], "bottom": word["bottom"],
-            })
-    return cells
-
-
 def _match_field(text: str):
     """把一个表头单元格归入 id/part/name/qty/unit/comment。"""
     key = _norm(text)
@@ -249,218 +206,6 @@ def _match_fields_all(text: str):
         seen.add(field)
         result.append((field, start, end))
     return result
-
-
-def _find_header(rows):
-    """找到 BOM 表头行，返回 (行号, 字段 -> 单元格)；找不到返回 None。"""
-    for index, (_, items) in enumerate(rows):
-        # 表头词本身通常已完整，只有被拆开的字才需要合并；阈值必须小于列间距，
-        # 否则“序号/零件号”“数量/单位/备注”会被粘成一个单元格
-        gap = max(_word_height(items) * 0.25, 1.5)
-        mapping = {}
-        for cell in _merge_cells(items, gap):
-            field = _match_field(cell["text"])
-            if field and field not in mapping:
-                mapping[field] = cell
-        # 至少要有“代号”加上另外两个字段，避免把正文里的字误判成表头
-        if "part" in mapping and len(mapping) >= 3:
-            return index, mapping
-    return None
-
-
-def _column_layout(mapping):
-    """按表头单元格的中心确定各列区间，用于把数据词归列。"""
-    columns = []
-    for field in HEADER_FIELDS:
-        cell = mapping.get(field)
-        if cell is None:
-            continue
-        columns.append({
-            "field": field,
-            "x0": cell["x0"], "x1": cell["x1"],
-            "center": (cell["x0"] + cell["x1"]) / 2,
-        })
-    columns.sort(key=lambda item: item["center"])
-    for index, column in enumerate(columns):
-        # 最右列的备注文字常比表头宽，向右多留一些空间，避免被截断
-        column["left"] = ((columns[index - 1]["center"] + column["center"]) / 2
-                          if index > 0 else column["x0"] - 2.0)
-        column["right"] = ((column["center"] + columns[index + 1]["center"]) / 2
-                           if index + 1 < len(columns) else column["x1"] + 60.0)
-    return columns
-
-
-def _field_at(x: float, columns):
-    for column in columns:
-        if column["left"] <= x < column["right"]:
-            return column["field"]
-    return None
-
-
-def _join_words(words) -> str:
-    """按阅读顺序拼接同一单元格内的词，中文直接相连、英文按空格分开。"""
-    if not words:
-        return ""
-    tol = max(_word_height(words) * 0.6, 2.0)
-    lines = []
-    for word in sorted(words, key=lambda w: (w["top"] + w["bottom"]) / 2):
-        center = (word["top"] + word["bottom"]) / 2
-        if lines and abs(center - lines[-1][0]) <= tol:
-            lines[-1][1].append(word)
-        else:
-            lines.append([center, [word]])
-
-    parts = []
-    for _, items in lines:
-        items.sort(key=lambda w: w["x0"])
-        text = ""
-        for word in items:
-            piece = word["text"].strip()
-            if not piece:
-                continue
-            if (text and text[-1].isascii() and text[-1].isalnum()
-                    and piece[0].isascii() and piece[0].isalnum()):
-                text += " "
-            text += piece
-        if text:
-            parts.append(text)
-    return " ".join(parts)
-
-
-def _id_row_bands(words, columns, header_bottom):
-    """用“序号”列的编号作为行锚点，处理名称换行成多行的情况。"""
-    id_column = next((c for c in columns if c["field"] == "id"), None)
-    if id_column is None:
-        return []
-    anchors = []
-    for word in words:
-        if word["top"] <= header_bottom:
-            continue
-        center = (word["x0"] + word["x1"]) / 2
-        if not (id_column["left"] <= center < id_column["right"]):
-            continue
-        value = _norm(word["text"])
-        if _ID_RE.fullmatch(value):
-            anchors.append((word["top"], value))
-    anchors.sort(key=lambda item: item[0])
-    if not anchors:
-        return []
-
-    # 同一行的编号可能被拆成多个词，按 y 去重
-    kept = []
-    for item in anchors:
-        if kept and abs(item[0] - kept[-1][0]) < 2.0:
-            continue
-        kept.append(item)
-
-    # 编号允许跳号（如 23 后接 25、数字后接 D1）；只丢弃与上一行间距异常大的
-    # 零散数字，避免把标题栏、页码当成明细行
-    pitches = [b[0] - a[0] for a, b in zip(kept, kept[1:]) if b[0] > a[0]]
-    pitch = _median(pitches)
-    limit = max(pitch * 6, 150.0) if pitch else float("inf")
-    filtered = [kept[0]]
-    for item in kept[1:]:
-        if item[0] - filtered[-1][0] <= limit:
-            filtered.append(item)
-    kept = filtered
-
-    last_end = kept[-1][0] + max(pitch * 3, 40.0)
-    bands = []
-    for index, (top, _) in enumerate(kept):
-        bands.append((top, kept[index + 1][0] if index + 1 < len(kept) else last_end))
-    return bands
-
-
-def _y_row_bands(words, columns, header_bottom):
-    """没有“序号”列时按纵向间距聚类成行。"""
-    left, right = columns[0]["left"], columns[-1]["right"]
-    table_words = [w for w in words if w["bottom"] > header_bottom
-                   and left <= (w["x0"] + w["x1"]) / 2 <= right]
-    if not table_words:
-        return []
-    height = _word_height(table_words)
-    bands = []
-    start = None
-    previous = None
-    for word in sorted(table_words, key=lambda w: (w["top"] + w["bottom"]) / 2):
-        center = (word["top"] + word["bottom"]) / 2
-        if previous is None or center - previous > height * 1.6:
-            if start is not None:
-                bands.append((start, word["top"]))
-            start = word["top"]
-        previous = center
-    if start is not None:
-        bands.append((start, max(w["bottom"] for w in table_words) + 2.0))
-    return bands
-
-
-def _rows_from_bands(words, columns, bands, header_bottom):
-    rows = []
-    for start, end in bands:
-        cells = {field: [] for field in HEADER_FIELDS}
-        for word in words:
-            if word["bottom"] <= header_bottom:
-                continue
-            center = (word["top"] + word["bottom"]) / 2
-            if not (start <= center < end):
-                continue
-            field = _field_at((word["x0"] + word["x1"]) / 2, columns)
-            if field:
-                cells[field].append(word)
-        row = [_join_words(cells[field]) for field in HEADER_FIELDS]
-        if any(row):
-            rows.append(row)
-    return rows
-
-
-def _clean_row(raw_row):
-    """去除单元格内多余空白/换行，过滤 None。"""
-    cells = []
-    for c in raw_row:
-        if c is None:
-            cells.append("")
-            continue
-        # 合并单元格/跨行续行有时用 \n 拼接，改成空格
-        cells.append(re.sub(r"\s+", " ", str(c)).strip())
-    return cells
-
-
-def _is_bom_header(raw_row):
-    """判断一行是否长得像 BOM 表头（含 part 字段 + 至少 3 个字段）。"""
-    mapping = {}
-    for cell in raw_row:
-        if not cell:
-            continue
-        field = _match_field(str(cell))
-        if field and field not in mapping:
-            mapping[field] = str(cell)
-    return "part" in mapping and len(mapping) >= 3
-
-
-def _align_table_to_fields(header_row, data_rows):
-    """用表头别名确定列 -> HEADER_FIELDS 的映射，补齐缺失列。"""
-    mapping = {}           # field -> 该 field 在本表头里出现的最左列下标
-    for col_idx, cell in enumerate(header_row):
-        if not cell:
-            continue
-        field = _match_field(str(cell))
-        if field and field not in mapping:
-            mapping[field] = col_idx
-
-    table_cols = len(header_row)
-    out = []
-    for row in [header_row] + data_rows:
-        row = _clean_row(row)
-        if len(row) < table_cols:
-            row = row + [""] * (table_cols - len(row))
-        out_row = []
-        for field in HEADER_FIELDS:
-            if field in mapping:
-                out_row.append(row[mapping[field]])
-            else:
-                out_row.append("")
-        out.append(out_row)
-    return out
 
 
 def _group_words_by_row_tol(words, tol=None):
@@ -672,75 +417,6 @@ def _collect_data_rows_for_header(header_info, word_rows):
     return data
 
 
-def _score_table(mapping, data_rows):
-    """给一张表打分，越高越好。"""
-    # 1. 字段完整性（最多 6 分）
-    s_fields = sum(1 for f in HEADER_FIELDS if f in mapping)
-    # 2. 行数（越多越好，封顶 50）
-    s_rows = min(len(data_rows), 50) / 50.0
-    # 3. 数量列有实际数字的行数比例（排除 qty 全空的无效表）
-    qty_filled = sum(1 for r in data_rows if r[3] and re.search(r"\d", r[3]))
-    s_qty = qty_filled / max(len(data_rows), 1)
-    # 4. 零件号列有值的行数比例
-    part_filled = sum(1 for r in data_rows if r[1])
-    s_part = part_filled / max(len(data_rows), 1)
-    # 5. 序号列有值的行数比例
-    id_filled = sum(1 for r in data_rows if r[0])
-    s_id = id_filled / max(len(data_rows), 1)
-    return (s_fields * 3 + s_rows + s_qty * 3 + s_part * 2 + s_id)
-
-
-def _fix_name_qty_split(name_val, qty_val):
-    """
-    修复名称尾数字被拆到 qty 列的情况。
-
-    例如 bom_only.pdf off-page 表里 CHASSIS-ASSY1 是一个 PDF 词但最后
-    那个数字属于 qty。当 qty 列实际是空时，把 name 尾部的数字移过去。
-    同时处理：qty 列被混入了英文字（如 LOCKE1R 应该是 '1'）、
-    part 列尾部粘了 name 文字（如 3K20-1668-JXCABLE 里的 CABLE）。
-    """
-    name_fixed, qty_fixed = name_val, qty_val
-    if not name_fixed:
-        return name_fixed, qty_fixed
-
-    # 1) name 尾紧跟独立数字 → 移到 qty（qty 空时优先）
-    m = re.search(r"^(.+?)(\d{1,3})$", name_fixed)
-    if m and not qty_fixed:
-        name_fixed = m.group(1).rstrip(" -_")
-        qty_fixed = m.group(2)
-
-    # 2) qty 列混了英文单词（如 LOCKE1R、ARM-ASSY 1）→ 提取数字
-    if qty_fixed and not re.match(r"^\d+$", qty_fixed):
-        # qty 里有数字 + 其他字符 → 把非数字去掉，保留数字
-        digits = re.findall(r"\d+", qty_fixed)
-        if digits:
-            qty_fixed = digits[0]
-        else:
-            # 纯中文（如 D3/D4 的 '书'）→ 保持，交给 _fix_cjk_qty_swap
-            pass
-
-    return name_fixed, qty_fixed
-
-
-def _fix_cjk_qty_swap(name_val, qty_val):
-    """
-    修复名称尾字被错分到数量列的情况：名称末尾混入了数量数字（如
-    “直线模组调平行指示1”），而名称最后一个字（如“书”）落进了数量列。
-
-    模式：qty 是纯中文、name 末尾带数字 → 数字是真正的数量，
-          qty 里的中文接回名称末尾（不能丢弃，否则名称缺字）。
-    """
-    if not name_val or not qty_val:
-        return name_val, qty_val
-    # qty 是纯中文（无数字），name 末尾有中文 → 可能交换了
-    if re.match(r"^[\u4e00-\u9fff]{1,3}$", qty_val):
-        # 尝试从 name 里找嵌在末尾的数字
-        m = re.search(r"^(.+?\D)(\d{1,3})$", name_val)
-        if m:
-            return m.group(1) + qty_val, m.group(2)  # qty 里的中文接回名称，名称尾数字作数量
-    return name_val, qty_val
-
-
 def _noise_score(row):
     """
     估计一行的噪声程度（越高越像噪声）：
@@ -833,87 +509,13 @@ def _dedupe_bom_rows(rows):
     return list(seen.values())
 
 
-def _clean_name(name_val, qty_val):
-    """
-    清理名称列里的 Creo 文件名垃圾，如 aab020-m3l4.4prt。
-    返回 (name, qty)；能从中救出的数量回填到 qty。
-    """
-    if not name_val:
-        return name_val, qty_val
-    # 形如 xxx-yyy.prt / .asm：取主干，末端数字可能是被并进来的数量
-    m = re.match(r"^(.+?)\.(prt|asm|dwg)$", name_val, re.I)
-    if m:
-        stem = m.group(1)
-        # stem 末尾可能多带了一个重复的数量数字（.4prt 来自 '4'），先去掉
-        if not qty_val:
-            mm = re.search(r"(\d)$", stem)
-            if mm:
-                qty_val = mm.group(1)
-        name_val = stem
-    return name_val, qty_val
-
-
 def _post_process_rows(data_rows):
-    """对所有提取到的数据行做后处理修复。"""
-    fixed = []
-    for row in data_rows:
-        # 噪声行直接丢弃
-        if _noise_score(row) >= 60:
-            continue
-        row = list(row)
+    """只过滤噪声行（页码、乱码等非 BOM 数据行），不修改任何单元格文字。
 
-        # part 列尾部粘了英文单词（3K20-1668-JXCABLE → 3K20-1668-JX + CABLE）
-        # 模式：part 以 -[A-Z]{4,} 结尾（像零件名）
-        if row[1] and row[2] == "":
-            m = re.match(r"^(.+?)(-[A-Z]{4,})$", row[1])
-            if m:
-                row[1] = m.group(1)
-                row[2] = m.group(2).lstrip("-")
-            else:
-                # 无连字符粘连：AAB001-M4L12BOLT → AAB001-M4L12 + BOLT
-                # 仅当尾部是纯大写字母（≥3）且前面紧接数字时拆分
-                m2 = re.match(r"^(.+?\d)([A-Z]{3,})$", row[1])
-                if m2:
-                    row[1] = m2.group(1)
-                    row[2] = m2.group(2)
-
-        # 清理 name 里的 .prt/.asm 文件名垃圾
-        row[2], row[3] = _clean_name(row[2], row[3])
-
-        # 零件号末尾的单字母被拆进名称列：AAE002-D16T1 + "C RINGS" →
-        # AAE002-D16T1C + "RINGS"。仅当零件号以数字结尾、名称以“单字母+空格”开头时处理。
-        if row[1] and re.search(r"\d$", row[1]):
-            mm = re.match(r"^([A-Z])\s+([A-Z][A-Z\s\-]+)$", row[2])
-            if mm:
-                row[1] = row[1] + mm.group(1)
-                row[2] = mm.group(2).strip()
-
-        # 修复 name → qty 数字错位
-        row[2], row[3] = _fix_name_qty_split(row[2], row[3])
-        row[2], row[3] = _fix_cjk_qty_swap(row[2], row[3])
-
-        # qty 列还有非数字（如 'ARM-ASSY'）→ 清空（qty 不能是零件名）
-        if row[3] and not re.match(r"^\d+$", row[3]):
-            # 如果包含英文字母且没数字 → 清掉
-            if re.match(r"^[a-zA-Z\-_ ]+$", row[3]):
-                row[3] = ""
-            elif re.search(r"[a-zA-Z]", row[3]) and re.search(r"\d", row[3]):
-                # 有字母也有数字 → 提取数字
-                digits = re.findall(r"\d+", row[3])
-                if digits:
-                    row[3] = digits[0]
-
-        # 单位被文本层并到备注词头（如“个线缆图中未表示”）：
-        # 单位列空且备注以已知单位开头时，把前缀剥到单位列
-        if not row[4] and row[5]:
-            for unit in _UNIT_TOKENS:
-                if row[5].startswith(unit):
-                    row[4] = unit
-                    row[5] = row[5][len(unit):].strip()
-                    break
-
-        fixed.append(row)
-    return fixed
+    原 PDF 本身的文字问题（文件名粘连、名称/数量错位等）一律原样保留，
+    不在此修复，以免掩盖源文件的问题。
+    """
+    return [row for row in data_rows if _noise_score(row) < 60]
 
 
 def _pdf_words(page, x_tol: float = 3.0):
@@ -964,7 +566,8 @@ def load_pdf_rows(path: Path, page: int = 0):
     - Creo 方案（曲线 + 搜索文本），用搜索文本的 x 坐标作为列锚点，
       再用表头的 x 范围隔离不同的 BOM 表（Creo 常在负坐标输出完整底表）
     - 一页多列长表（多表头）、多页续表，按阅读顺序合并并去重
-    - 自动修复：名称尾数字错位到 qty 列、Creo D3/D4 风格 CJK 互换、噪声过滤
+    - 仅过滤噪声行；原 PDF 的文字问题（名称/数量错位、文件名粘连等）
+      原样保留，不做修复，以免掩盖源文件问题
     """
     try:
         import pymupdf
