@@ -416,108 +416,6 @@ def _collect_data_rows_for_header(header_info, word_rows):
                 break
     return data
 
-
-def _noise_score(row):
-    """
-    估计一行的噪声程度（越高越像噪声）：
-    - 所有内容挤在一列（特别是 comment 列）
-    - 序号列是乱码（反向英文等）
-    """
-    # 全空跳过
-    if not any(row):
-        return 100
-    filled_cols = [i for i, v in enumerate(row) if v]
-    if not filled_cols:
-        return 100
-    # 如果只有 comment 列有内容 → 噪声
-    if filled_cols == [5]:
-        return 80
-    # 如果只有 id 列有内容且是单个乱码词 → 噪声
-    if filled_cols == [0]:
-        text = row[0]
-        # 反转英文特征
-        if re.search(r"[a-zA-Z]", text):
-            # 检查是否像反转文本（所有英文单词长度 < 3 或单词开头是小写）
-            words = text.split()
-            if all(len(w) < 5 and w[0].islower() for w in words if re.search(r"[a-zA-Z]", w)):
-                return 70
-        # 长度很短的数字可能也是噪声
-        if re.match(r"^[a-z]+$", text):
-            return 60
-    return 0
-
-
-def _row_quality(row):
-    """
-    估计一行数据“干净”的程度，越高越可信。用于去重时择优。
-
-    干净的标志：part 是规整的零件号、name 是正常英文/中文名、qty 是纯数字。
-    脏的标志：name 为空而 part 尾部粘了名称（如 AAB001-M4L12BOLT）、
-    name 像 Creo 文件名（aab020-m3l4.4prt）、qty 缺失。
-    """
-    id_v, part, name, qty = row[0], row[1], row[2], row[3]
-    score = 0.0
-    # 1) part 有值 + 规整（字母数字加连字符/下划线）
-    if part:
-        if re.match(r"^[A-Za-z0-9][A-Za-z0-9\-_.]*$", part):
-            score += 3
-            # 常规零件号不会把英文单词粘在末尾（无连字符的长英文尾）
-            if re.search(r"[A-Z]{3,}$", part) and "-" not in part[-6:]:
-                score -= 2
-        else:
-            score += 1
-    # 2) name 有值 + 不是文件名垃圾
-    if name:
-        if re.search(r"\.(prt|asm|dwg)$", name, re.I):
-            score -= 3               # Creo 文件名，不是名称
-        elif re.search(r"[A-Za-z\u4e00-\u9fff]", name):
-            score += 4
-            if name.islower() and "-" in name and not name.replace("-", "").isalpha():
-                score -= 1
-    else:
-        score -= 1                   # name 空，可能被粘进 part
-    # 3) qty 是纯数字且有值
-    if qty:
-        if re.match(r"^\d+$", qty):
-            score += 2
-        else:
-            score -= 1
-    return score
-
-
-def _dedupe_bom_rows(rows):
-    """
-    去重：同一张表可能被多个 x_range 提取（如 Creo 同时输出页内视觉表
-    和页外完整底表），产生重复的序号行。按序号去重，保留 _row_quality
-    最高的一行——这能自动淘汰“part 粘连 name / name 是文件名”的脏行。
-    """
-    seen = {}
-    for row in rows:
-        id_val = row[0].strip()
-        if id_val:
-            key = (id_val,)
-        else:
-            key = ("", row[1].strip())
-            if not key[1]:
-                continue
-
-        if key not in seen:
-            seen[key] = row
-        else:
-            if _row_quality(row) > _row_quality(seen[key]):
-                seen[key] = row
-    return list(seen.values())
-
-
-def _post_process_rows(data_rows):
-    """只过滤噪声行（页码、乱码等非 BOM 数据行），不修改任何单元格文字。
-
-    原 PDF 本身的文字问题（文件名粘连、名称/数量错位等）一律原样保留，
-    不在此修复，以免掩盖源文件的问题。
-    """
-    return [row for row in data_rows if _noise_score(row) < 60]
-
-
 def _pdf_words(page, x_tol: float = 3.0):
     """
     提取一页的搜索文本词，按 PDF 内容流的原始文本块（span）聚词。
@@ -633,8 +531,6 @@ def load_pdf_rows(path: Path, page: int = 0):
                 all_data.extend(_layer_rows(off_page))
 
         if all_data:
-            all_data = _post_process_rows(all_data)
-            all_data = _dedupe_bom_rows(all_data)
             return [list(PDF_HEADER_ROW)] + all_data
     finally:
         doc.close()
