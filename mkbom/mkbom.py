@@ -724,11 +724,11 @@ def _fix_name_qty_split(name_val, qty_val):
 
 def _fix_cjk_qty_swap(name_val, qty_val):
     """
-    修复 D3/D4 风格：名称列末尾是单个汉字（被当成"书"）而 qty 列是
-    数字 1。这是 Creo 把 '指示书 1' 拆成 '指示1 书' 后放错列。
+    修复名称尾字被错分到数量列的情况：名称末尾混入了数量数字（如
+    “直线模组调平行指示1”），而名称最后一个字（如“书”）落进了数量列。
 
-    模式：name 末尾 1-2 个汉字 + qty 是 '书' 或其他中文 → 交换
-          name 里还嵌着一个数字 '1' → 把数字抽出来当 qty
+    模式：qty 是纯中文、name 末尾带数字 → 数字是真正的数量，
+          qty 里的中文接回名称末尾（不能丢弃，否则名称缺字）。
     """
     if not name_val or not qty_val:
         return name_val, qty_val
@@ -737,7 +737,7 @@ def _fix_cjk_qty_swap(name_val, qty_val):
         # 尝试从 name 里找嵌在末尾的数字
         m = re.search(r"^(.+?\D)(\d{1,3})$", name_val)
         if m:
-            return m.group(1), m.group(2)  # name 末尾带数字，把数字抽去 qty
+            return m.group(1) + qty_val, m.group(2)  # qty 里的中文接回名称，名称尾数字作数量
     return name_val, qty_val
 
 
@@ -916,44 +916,35 @@ def _post_process_rows(data_rows):
     return fixed
 
 
-def _pdf_words(page, x_tol: float = 3.0, y_tol: float = 3.0):
+def _pdf_words(page, x_tol: float = 3.0):
     """
-    提取一页的搜索文本词，行为与 pdfplumber.extract_words 对齐。
+    提取一页的搜索文本词，按 PDF 内容流的原始文本块（span）聚词。
 
-    PyMuPDF 的 get_text("words") 会丢掉页面外的文字，而 Creo 常在负坐标
-    输出完整底表；get_texttrace() 能拿到全部字符（含不可见文字层）。
-    这里按“横排字符 → 聚行 → 行内按间距切词”重建词表：
+    用 get_texttrace() 而不是 get_text("words")：前者能拿到页面外
+    （Creo 常在负坐标输出完整底表）与不可见文字层的全部字符。
+
+    Creo 里名称与数量等相邻单元格的文字可能在 x 上重叠，但它们在内容流中
+    本就分属不同文本块、各自字符串是正确的；若把整行字符按 x 重排再拼接，
+    数量会被插进名称中间（如“直线模组调平行指示书”被拆成“…指示1 书”）。
+    因此这里在 span 内按原始顺序拼接、跨 span 不合并：
     - wmode=1（竖排）或带旋转的 span 丢弃，等价于 upright 过滤；
-    - 行内相邻字符间隙超过 x_tol 时切开，默认 3pt。
+    - span 内相邻字符间隙超过 x_tol 时切开，默认 3pt。
     """
-    chars = []
+    words = []
     for span in page.get_texttrace():
         if span.get("wmode", 0) != 0:
             continue
         if abs(span.get("dir", (1.0, 0.0))[1]) > 1e-3:
             continue
+        cur = None
+        prev_x1 = None
         for code, _gid, _origin, bbox in span["chars"]:
             ch = chr(code)
             if not ch.strip():
+                cur = None
+                prev_x1 = None
                 continue
             x0, y0, x1, y1 = bbox
-            chars.append((y0, x0, x1, y1, ch))
-
-    # 按 top 聚成行：与行首字符 top 相差不超过 y_tol 视为同一行
-    chars.sort(key=lambda c: (c[0], c[1]))
-    lines = []
-    for item in chars:
-        if lines and item[0] - lines[-1][0][0] <= y_tol:
-            lines[-1].append(item)
-        else:
-            lines.append([item])
-
-    words = []
-    for line in lines:
-        line.sort(key=lambda c: c[1])
-        cur = None
-        prev_x1 = None
-        for y0, x0, x1, y1, ch in line:
             if cur is not None and x0 - prev_x1 <= x_tol:
                 cur["text"] += ch
                 cur["x1"] = max(cur["x1"], x1)
