@@ -86,12 +86,14 @@ For example:
 
 from __future__ import annotations
 
-import argparse
 import csv
 import os
 import re
 import sys
 from pathlib import Path
+from typing import Annotated, Optional
+
+import typer
 
 HEADER = ["Level", "Part No.", "Name", "Qty", "Unit", "Comment"]
 COLUMNS = len(HEADER)
@@ -128,10 +130,10 @@ def _col_list(text):
         try:
             col = int(token)
         except ValueError:
-            raise argparse.ArgumentTypeError(
+            raise typer.BadParameter(
                 "expected comma-separated integers, got %r" % text)
         if col < 0:
-            raise argparse.ArgumentTypeError("column indexes must be 0 or greater")
+            raise typer.BadParameter("column indexes must be 0 or greater")
         cols.append(col)
     return cols
 
@@ -751,78 +753,124 @@ class BomBuilder:
         workbook.save(out)
 
 
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="mkbom.py",
-        description="Recursively generate a hierarchical BOM from a BOM PDF or a parts list CSV "
-                    "(output <name>_bom.csv, or <name>_bom.xlsx with --excel)",
-    )
-    parser.add_argument("src_file", help="top-level parts list, e.g. A0001.pdf or reducer.csv")
-    parser.add_argument("-l", "--level", type=int, default=0,
-                        help="level number of the top-level assembly, default 0")
-    parser.add_argument("-p", "--pattern", default=None,
-                        help="file name rule for sub-lists; available fields: {col1} part number, "
-                             "{row} row index (0-based), {parent} parent file name; "
-                             "default {col1}.pdf for PDF input, {col1}.csv for CSV input")
-    parser.add_argument("--page", type=int, default=0,
-                        help="BOM table page for PDF input, 1-based; default 0 = auto-detect")
-    parser.add_argument("-o", "--output", default=None,
-                        help="output file name, default <name>_bom.csv or <name>_bom.xlsx")
-    parser.add_argument("--excel", action="store_true",
-                        help="write an Excel .xlsx workbook instead of CSV")
-    parser.add_argument("-c", "--col", type=int, default=START_COL,
-                        help="starting column, 0-based, default 1 (skip the 1st column and start from \"Part No.\")")
-    parser.add_argument("-r", "--row", type=int, default=START_ROW,
-                        help="starting row, 0-based, default 1 (skip the 1st header row)")
-    parser.add_argument("--upper", type=_col_list, default=None, metavar="COLS",
-                        help="comma-separated 0-based CSV columns to write in upper case "
-                             "(default: the first column read, i.e. the Part No. column)")
-    parser.add_argument("--lower", type=_col_list, default=None, metavar="COLS",
-                        help="comma-separated 0-based CSV columns to write in lower case")
-    parser.add_argument("-d", "--max-depth", type=int, default=30,
-                        help="maximum recursion depth, default 30")
-    args = parser.parse_args(argv)
+app = typer.Typer(add_completion=False,
+                  context_settings={"help_option_names": ["-h", "--help"]})
 
-    if args.col < 0 or args.row < 0:
-        parser.error("--col and --row must be 0 or greater")
 
-    upper_cols, lower_cols = args.upper, args.lower
+@app.command()
+def bom(
+    src_file: Annotated[
+        Path,
+        typer.Argument(help="top-level parts list, e.g. A0001.pdf or reducer.csv"),
+    ],
+    level: Annotated[
+        int,
+        typer.Option("-l", "--level",
+                     help="level number of the top-level assembly, default 0"),
+    ] = 0,
+    pattern: Annotated[
+        Optional[str],
+        typer.Option(
+            "-p", "--pattern",
+            help="file name rule for sub-lists; available fields: {col1} part number, "
+                 "{row} row index (0-based), {parent} parent file name; "
+                 "default {col1}.pdf for PDF input, {col1}.csv for CSV input",
+        ),
+    ] = None,
+    page: Annotated[
+        int,
+        typer.Option("--page",
+                     help="BOM table page for PDF input, 1-based; default 0 = auto-detect"),
+    ] = 0,
+    output: Annotated[
+        Optional[Path],
+        typer.Option("-o", "--output",
+                     help="output file name, default <name>_bom.csv or <name>_bom.xlsx"),
+    ] = None,
+    excel: Annotated[
+        bool,
+        typer.Option("--excel", help="write an Excel .xlsx workbook instead of CSV"),
+    ] = False,
+    col: Annotated[
+        int,
+        typer.Option("-c", "--col", min=0,
+                     help='starting column, 0-based, default 1 (skip the 1st column and start from "Part No.")'),
+    ] = START_COL,
+    row: Annotated[
+        int,
+        typer.Option("-r", "--row", min=0,
+                     help="starting row, 0-based, default 1 (skip the 1st header row)"),
+    ] = START_ROW,
+    upper: Annotated[
+        Optional[str],
+        typer.Option(
+            "--upper", metavar="COLS",
+            help="comma-separated 0-based CSV columns to write in upper case "
+                 "(default: the first column read, i.e. the Part No. column)",
+        ),
+    ] = None,
+    lower: Annotated[
+        Optional[str],
+        typer.Option(
+            "--lower", metavar="COLS",
+            help="comma-separated 0-based CSV columns to write in lower case",
+        ),
+    ] = None,
+    max_depth: Annotated[
+        int,
+        typer.Option("-d", "--max-depth", help="maximum recursion depth, default 30"),
+    ] = 30,
+) -> None:
+    """Recursively generate a hierarchical BOM from a BOM PDF or a parts list CSV
+    (output <name>_bom.csv, or <name>_bom.xlsx with --excel)."""
+    upper_cols = _col_list(upper) if upper is not None else None
+    lower_cols = _col_list(lower) if lower is not None else None
     if upper_cols is None and lower_cols is None:
-        upper_cols = [args.col]           # default: first column read (Part No.)
+        upper_cols = [col]               # default: first column read (Part No.)
 
-    src = Path(args.src_file).expanduser()
+    src = src_file.expanduser()
     if not src.is_file():
-        parser.error("file not found: %s" % src)
+        raise typer.BadParameter("file not found: %s" % src)
     if src.suffix.lower() not in (".pdf", ".csv"):
-        parser.error("only .pdf or .csv is supported: %s" % src)
+        raise typer.BadParameter("only .pdf or .csv is supported: %s" % src)
 
-    pattern = args.pattern or ("{col1}.pdf" if src.suffix.lower() == ".pdf" else "{col1}.csv")
-    suffix = "_bom.xlsx" if args.excel else "_bom.csv"
-    out = Path(args.output).expanduser() if args.output else src.with_name(src.stem + suffix)
+    pattern_value = pattern or ("{col1}.pdf" if src.suffix.lower() == ".pdf" else "{col1}.csv")
+    suffix = "_bom.xlsx" if excel else "_bom.csv"
+    out = output.expanduser() if output else src.with_name(src.stem + suffix)
 
-    if src.suffix.lower() == ".csv" and args.col > 0:
+    if src.suffix.lower() == ".csv" and col > 0:
         first = load_rows(src)
-        if first and len(first[0]) > args.col and first[0][0] in ("Part No.", "Part Number", "Drawing No."):
-            print('[hint] column 1 of this CSV already looks like "%s"; if the part number is missing '
-                  "from the result, add option -c 0" % first[0][0], file=sys.stderr)
+        if first and len(first[0]) > col and first[0][0] in ("Part No.", "Part Number", "Drawing No."):
+            typer.echo('[hint] column 1 of this CSV already looks like "%s"; if the part number is missing '
+                       "from the result, add option -c 0" % first[0][0], err=True)
 
     index = build_index(src.parent)
-    builder = BomBuilder(index, pattern, args.max_depth, out, args.level,
-                         start_row=args.row, start_col=args.col,
+    builder = BomBuilder(index, pattern_value, max_depth, out, level,
+                         start_row=row, start_col=col,
                          upper_cols=upper_cols or (), lower_cols=lower_cols or (),
-                         page=args.page)
+                         page=page)
     try:
-        builder.expand(src, args.level, [])
+        builder.expand(src, level, [])
     except RuntimeError as exc:
-        print("[error] %s" % exc, file=sys.stderr)
-        return 1
-    builder.write(out, src.stem, args.level, excel=args.excel)
+        typer.echo("[error] %s" % exc, err=True)
+        raise typer.Exit(code=1)
+    builder.write(out, src.stem, level, excel=excel)
 
-    print("Generated: %s" % out)
-    print("  Top: %s (level %d)" % (src.stem, args.level))
-    print("  Merged lists: %d, detail rows: %d" % (len(builder.files), len(builder.rows)))
-    for w in builder.warnings:
-        print("  " + w, file=sys.stderr)
+    typer.echo("Generated: %s" % out)
+    typer.echo("  Top: %s (level %d)" % (src.stem, level))
+    typer.echo("  Merged lists: %d, detail rows: %d" % (len(builder.files), len(builder.rows)))
+    for warning in builder.warnings:
+        typer.echo("  " + warning, err=True)
+
+
+def main(argv=None) -> int:
+    """程序化入口：按命令行方式解析 argv 并执行，返回退出码（mkbom/web.py 使用）。"""
+    args = sys.argv[1:] if argv is None else list(argv)
+    try:
+        app(args, prog_name="mkbom.py")
+    except SystemExit as exc:
+        code = exc.code
+        return 0 if code is None else int(code)
     return 0
 
 
