@@ -67,7 +67,7 @@
       "id": "mkbom",
       "name": "BOM 汇总",
       "description": "从组件 PDF 图纸或 CSV 清单生成 BOM 表，支持 Excel 输出。",
-      "version": "1.10.0",
+      "version": "1.13.1",
       "enabled": true,
       "entry": "mkbom/mkbom.py",
       "web": "mkbom/web.py",

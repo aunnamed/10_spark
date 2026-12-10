@@ -334,6 +334,59 @@ def _column_bins(mapping):
     return bins
 
 
+def _bin_field(word, col_bins):
+    """判断一个词属于哪一列：优先按词中心，落不进就用区间重叠兜底。"""
+    wx = (word["x0"] + word["x1"]) / 2
+    for left, right, field in col_bins:
+        if left <= wx < right:
+            return field
+    for left, right, field in col_bins:
+        if left <= word["x0"] < right or left < word["x1"] <= right:
+            return field
+    return None
+
+
+def _detect_alignment(mapping, first_geo):
+    """
+    用表头词与第一行数据，确定每一列的对齐方式和参考锚点。
+
+    表头与数据通常是同一种对齐，所以分别比较“左边界 / 中心 / 右边界”
+    与表头词的偏移，偏移最小的方向就是该列的对齐方式。锚点取第一行对应
+    的边界值（不用表头值，因为表头字宽与数据常不同，会带来系统性偏差）。
+
+    返回 {field: (mode, anchor)}，mode ∈ {"left", "center", "right"}。
+    """
+    align = {}
+    for field, header_word in mapping.items():
+        geo = first_geo.get(field)
+        if geo is None:
+            continue
+        rx0, rx1, rc = geo
+        hx0, hx1 = header_word["x0"], header_word["x1"]
+        hc = (hx0 + hx1) / 2
+        candidates = (
+            (abs(hx0 - rx0), "left", rx0),
+            (abs(hc - rc), "center", rc),
+            (abs(hx1 - rx1), "right", rx1),
+        )
+        _, mode, anchor = min(candidates, key=lambda item: item[0])
+        align[field] = (mode, anchor)
+    return align
+
+
+def _alignment_matches(row_geo, align, tol):
+    """本行每一列的对齐是否都与参考一致；任一列偏离超过 tol 即返回 False。"""
+    for field, (mode, anchor) in align.items():
+        geo = row_geo.get(field)
+        if geo is None:
+            continue                       # 本行该列无内容，不参与判断
+        x0, x1, center = geo
+        value = x0 if mode == "left" else x1 if mode == "right" else center
+        if abs(value - anchor) > tol:
+            return False
+    return True
+
+
 def _collect_data_rows_for_header(header_info, word_rows):
     """
     基于单个 BOM 表头，从 word_rows 中提取数据行。
@@ -341,9 +394,12 @@ def _collect_data_rows_for_header(header_info, word_rows):
     只取 x 在 header_info["x_range"] 内、y 低于 header_bottom 的词，
     用相邻表头词中心的中点作为硬列边界归属。
 
-    遇到连续 N 个 word_rows 都没有 in-range 词时停止——这是 Creo 常见的
-    同一页面内嵌多套搜索文本层（一套在正常 y 范围，一套在页底），
-    中间有大段 y 空隙。
+    列表范围的结束判定改用“列对齐”：先用表头词和第一行数据确定每列的
+    对齐方式（左/中/右）与参考锚点，之后逐行检查，只要有任何一列内容的
+    对齐偏离参考，就认为已越出当前表头下的列表范围，停止并把该行丢弃。
+    因此不再依赖“下一个表头 / y 间隙 / 连续空行”这些启发式。
+
+    同一页有多个表头时，调用方会为每个表头分别调用本函数，各自独立判定。
     """
     mapping = header_info["mapping"]
     x_min, x_max = header_info["x_range"]
@@ -351,101 +407,106 @@ def _collect_data_rows_for_header(header_info, word_rows):
     header_row_idx = header_info["row_index"]
     col_bins = _column_bins(mapping)   # [(left, right, field), ...]
 
-    # 计算一个合理的行间距（用表头词高度估算）
-    header_word_heights = [w["bottom"] - w["top"] for w in mapping.values()]
-    typical_row_pitch = max(_median(header_word_heights) * 2.0, 15.0)
-    # 最大允许的 y 空隙：超过这个就认为续表断开了
-    max_y_gap = typical_row_pitch * 6
-    # 连续多少个空 word_rows 就放弃
-    empty_run_limit = 5
+    # 对齐容许误差：按表头字高的一半估算（约半个字宽），至少 3pt
+    header_heights = [w["bottom"] - w["top"] for w in mapping.values()]
+    tol = max(_median(header_heights) * 0.5, 3.0)
 
+    align = None        # {field: (mode, anchor)}，由第一行数据确定
     data = []
-    empty_run = 0
-    last_data_y = None
+
     for yi in range(header_row_idx + 1, len(word_rows)):
         cy, rwords = word_rows[yi]
         if cy <= header_bottom + 2:
             continue
-        # 停止条件 1：碰到同一列区域内的另一个 BOM 表头。
-        # 只考虑落在本表 x 范围内的词——否则会被同一页另一套搜索文本层
-        # （例如 Creo 在负坐标输出的页外底表）的表头误触发，
-        # 导致本表在 D4/D5 之间被腰斩，丢失后半段数据。
-        m2 = {}
-        for ww in rwords:
-            if not (x_min <= ww["x0"] and ww["x1"] <= x_max):
-                continue
-            f2 = _match_field(ww["text"])
-            if f2 and f2 not in m2:
-                m2[f2] = ww
-        if "part" in m2 and len(m2) >= 3:
-            break
 
-        # 停止条件 2：y 间隙过大
-        if last_data_y is not None and cy - last_data_y > max_y_gap:
-            break
-
+        # 收集本行落在 x 范围内的词，按列归属，并算每列的外接几何
         cells = {f: [] for f in HEADER_FIELDS}
+        row_geo = {}
         for w in sorted(rwords, key=lambda w: w["x0"]):
             # 按词中心判定是否属于本表 x 范围——备注文字常比表头宽，
             # 不能要求整个词都落在 x_range 内
             cx = (w["x0"] + w["x1"]) / 2
             if not (x_min <= cx < x_max):
                 continue
-            wx = (w["x0"] + w["x1"]) / 2
-            # 用 word center 落在哪个 bin 来归属
-            assigned = False
-            for left, right, f in col_bins:
-                if left <= wx < right:
-                    cells[f].append(w["text"])
-                    assigned = True
-                    break
-            if not assigned:
-                for left, right, f in col_bins:
-                    if left <= w["x0"] < right or left < w["x1"] <= right:
-                        cells[f].append(w["text"])
-                        break
+            field = _bin_field(w, col_bins)
+            if field is None:
+                continue
+            cells[field].append(w["text"])
+            if field in row_geo:
+                gx0, gx1, _ = row_geo[field]
+                gx0, gx1 = min(gx0, w["x0"]), max(gx1, w["x1"])
+                row_geo[field] = (gx0, gx1, (gx0 + gx1) / 2)
+            else:
+                row_geo[field] = (w["x0"], w["x1"],
+                                  (w["x0"] + w["x1"]) / 2)
 
         row_vals = [" ".join(cells[f]).strip() for f in HEADER_FIELDS]
-        if any(v for v in row_vals):
+        # 序号/代号/名称/数量任一为空 → 视为空行，跳过该行（单位、备注不参与判断）
+        if not all(row_vals[HEADER_FIELDS.index(f)]
+                   for f in ("id", "part", "name", "qty")):
+            continue
+
+        if align is None:
+            # 第一行数据：连同表头确定每列对齐方式
+            align = _detect_alignment(mapping, row_geo)
             data.append(row_vals)
-            empty_run = 0
-            last_data_y = cy
-        else:
-            empty_run += 1
-            if empty_run >= empty_run_limit:
-                break
+            continue
+
+        # 任一列对齐偏离参考 → 已越出本表范围，停止并丢弃该行
+        if not _alignment_matches(row_geo, align, tol):
+            break
+        data.append(row_vals)
+
     return data
 
-def _pdf_words(page, x_tol: float = 3.0):
+def _pdf_words(page, x_tol: float = 3.0, space_tol: float = 10.0):
     """
     提取一页的搜索文本词，按 PDF 内容流的原始文本块（span）聚词。
 
-    用 get_texttrace() 而不是 get_text("words")：前者能拿到页面外
-    （Creo 常在负坐标输出完整底表）与不可见文字层的全部字符。
+    用 get_texttrace() 而不是 get_text("words")：前者能拿到不可见文字层的
+    全部字符。页外表（Creo 常在负坐标或图框外输出的完整底表）在这里就按
+    页面水平范围排除——整段页外 span 直接跳过，产出的词也只保留与页面有
+    水平重叠的，后续聚类/表头识别/行收集都不再处理页外数据。
 
     Creo 里名称与数量等相邻单元格的文字可能在 x 上重叠，但它们在内容流中
     本就分属不同文本块、各自字符串是正确的；若把整行字符按 x 重排再拼接，
     数量会被插进名称中间（如“直线模组调平行指示书”被拆成“…指示1 书”）。
     因此这里在 span 内按原始顺序拼接、跨 span 不合并：
     - wmode=1（竖排）或带旋转的 span 丢弃，等价于 upright 过滤；
-    - span 内相邻字符间隙超过 x_tol 时切开，默认 3pt。
+    - span 内相邻字符间隙超过 x_tol 时切开，默认 3pt；
+    - 两个词之间只隔空格、且间隙不超过 space_tol（默认 10pt）时，视为同一
+      格内的同一条文本，保留空格拼成一个词（如 “P K20-2029”）；间隙更大
+      （如跨列）仍切开，避免把相邻列的文字并到一起。
     """
+    rect = page.rect
+    px0, px1 = rect.x0, rect.x1
     words = []
     for span in page.get_texttrace():
         if span.get("wmode", 0) != 0:
             continue
         if abs(span.get("dir", (1.0, 0.0))[1]) > 1e-3:
             continue
+        # 整段落在页面左右之外（页外表）→ 直接跳过，连字符循环都不进
+        sb = span.get("bbox")
+        if sb and (sb[2] <= px0 or sb[0] >= px1):
+            continue
         cur = None
         prev_x1 = None
+        pending_space = False
         for code, _gid, _origin, bbox in span["chars"]:
             ch = chr(code)
             if not ch.strip():
-                cur = None
-                prev_x1 = None
+                # 空白先记账，等下一个可见字符再决定：间距小则是同格内的词间
+                # 空格（并入并保留），间距大则是跨列分隔（断开）。
+                if cur is not None:
+                    pending_space = True
                 continue
             x0, y0, x1, y1 = bbox
-            if cur is not None and x0 - prev_x1 <= x_tol:
+            # 有空格时用更宽松的 space_tol（同格词间空格），无空格时用 x_tol
+            limit = space_tol if pending_space else x_tol
+            if cur is not None and x0 - prev_x1 <= limit:
+                if pending_space:
+                    cur["text"] += " "
                 cur["text"] += ch
                 cur["x1"] = max(cur["x1"], x1)
                 cur["top"] = min(cur["top"], y0)
@@ -455,17 +516,20 @@ def _pdf_words(page, x_tol: float = 3.0):
                        "top": y0, "bottom": y1}
                 words.append(cur)
             prev_x1 = x1
-    return words
+            pending_space = False
+    # 只保留与页面水平范围有交集的词；完全在页面左/右之外的丢弃
+    return [w for w in words if w["x1"] > px0 and w["x0"] < px1]
 
 
 def load_pdf_rows(path: Path, page: int = 0):
     """
     从 PDF 中提取 BOM 表（PyMuPDF 读取文字层），支持：
     - Creo 方案（曲线 + 搜索文本），用搜索文本的 x 坐标作为列锚点，
-      再用表头的 x 范围隔离不同的 BOM 表（Creo 常在负坐标输出完整底表）
-    - 一页多列长表（多表头）、多页续表，按阅读顺序合并并去重
-    - 仅过滤噪声行；原 PDF 的文字问题（名称/数量错位、文件名粘连等）
-      原样保留，不做修复，以免掩盖源文件问题
+      再用表头的 x 范围隔离不同的 BOM 表
+    - 一页多列长表（多表头）、多页续表，按阅读顺序合并
+    - 页外表（图框外/负坐标的完整底表）在 _pdf_words 提取阶段已排除，
+      这里不再考虑，也不做兜底
+    - 页内没有 BOM 表时返回空表（仅表头行），由调用方按“不展开”处理
     """
     try:
         import pymupdf
@@ -487,10 +551,7 @@ def load_pdf_rows(path: Path, page: int = 0):
         all_data = []                         # 合并所有页上的 BOM 数据行
 
         for current in pages:
-            rect = current.rect
-            page_bbox = (rect.x0, rect.y0, rect.x1, rect.y1)
-
-            # 取所有搜索文本，不过滤负坐标（Creo 常在负 x 输出完整底表）
+            # _pdf_words 已在提取阶段排除页外表，这里看到的都是页内文字
             words = _pdf_words(current)
             if not words:
                 continue
@@ -499,44 +560,19 @@ def load_pdf_rows(path: Path, page: int = 0):
             if not headers:
                 continue
 
-            # 为每个表头收集数据行，并按“页内 / 页外（图框外）”分组。
-            # 要求：无视图框外的表。Creo 常在负坐标或图框外再输出一张完整底表，
-            # 它与页内视觉表是同一张 BOM 的不同编号，混用会产生重复/错位。
-            # 因此只要页内存在 BOM 表，就完全忽略页外的表；
-            # 仅当页内一张 BOM 表都没有时，才退回页外表兜底。
-            in_page = []
-            off_page = []
+            # 每个表头都收集数据行；页外已在提取阶段排除，无需再分层
             for h in headers:
                 data = _collect_data_rows_for_header(h, word_rows)
                 if len(data) < 2:
                     continue
-                # 页内/页外判定用表头词自身的 x 范围，不能用扩展后的 x_range
-                # （备注列右扩 100pt 会把负坐标的底表右边界顶进正坐标）
-                hx0 = min(w["x0"] for w in h["mapping"].values())
-                hx1 = max(w["x1"] for w in h["mapping"].values())
-                overlaps = (hx1 > page_bbox[0]) and (hx0 < page_bbox[2])
-                (in_page if overlaps else off_page).append((h, data))
-
-            def _layer_rows(tables):
-                rows = []
-                for _h, data in tables:
-                    rows.extend(data)
-                return rows
-
-            if in_page:
-                # 页内表优先，图框外一律不看
-                all_data.extend(_layer_rows(in_page))
-            elif off_page:
-                # 兜底：整页没有任何页内 BOM 表时，才使用图框外的底表
-                all_data.extend(_layer_rows(off_page))
+                all_data.extend(data)
 
         if all_data:
             return [list(PDF_HEADER_ROW)] + all_data
+        # 页内没有 BOM 表：视为空表，不展开（不再回退页外表）
+        return [list(PDF_HEADER_ROW)]
     finally:
         doc.close()
-
-    raise BomTableNotFound(
-        "未在 PDF 中找到 BOM 表头（序号/代号/名称/数量…）：%s" % path)
 
 
 def load_csv_rows(path: Path):
