@@ -117,16 +117,15 @@ a { color: var(--accent); }
   font-weight: 700;
   letter-spacing: -0.01em;
 }
-/* 品牌前的图纸角标 */
+/* 品牌前的表情角标（U+1F60E 😎） */
 .brand::before {
-  content: "";
+  content: "\1F60E";
   flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
-  margin-right: 10px;
-  border: 2px solid var(--accent);
-  border-radius: 3px;
-  background: linear-gradient(135deg, var(--accent-soft), transparent);
+  margin-right: 8px;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  font-size: 19px;
+  line-height: 1;
+  color: var(--text);
 }
 .brand .version {
   margin-left: 8px;
