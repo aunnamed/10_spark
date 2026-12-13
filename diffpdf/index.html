@@ -71,6 +71,7 @@
       <h2>比对结果</h2>
       <span id="resultsMeta"></span>
     </div>
+    <p class="status" id="saveLocation" hidden>保存位置：<a id="saveLink" href="#"></a></p>
     <div class="actions right" style="margin-top:0">
       <a class="btn" id="reportLink" href="#" target="_blank" rel="noopener" hidden>打开差异报告</a>
     </div>
@@ -95,6 +96,7 @@
   const runBtn = $('runBtn');
   const log = $('log');
   let mode = 'pair';
+  let openFolderToken = '';
 
   document.querySelectorAll('.tabs .tab').forEach((tab) => {
     tab.addEventListener('click', () => {
@@ -119,6 +121,9 @@
   function resetResults() {
     results.hidden = true;
     $('resultsMeta').textContent = '';
+    openFolderToken = '';
+    $('saveLocation').hidden = true;
+    $('saveLink').textContent = '';
     const link = $('reportLink');
     link.href = '#';
     link.hidden = true;
@@ -176,20 +181,16 @@
   attachComplete($('right'), 'pdf');
   attachComplete($('csv'), 'csv');
 
-  runBtn.addEventListener('click', async () => {
-    let destDir = '';
+  $('saveLink').addEventListener('click', async (event) => {
+    event.preventDefault();
     try {
-      destDir = await pickPath({
-        kind: 'dir',
-        title: '选择报告保存位置',
-        start: mode === 'pair' ? $('left').value : $('csv').value,
-      });
+      await openFolder(openFolderToken);
     } catch (error) {
       showStatus(error.message, true);
-      return;
     }
-    if (!destDir) return;
+  });
 
+  runBtn.addEventListener('click', async () => {
     resetResults();
     runBtn.disabled = true;
     showProgress();
@@ -197,8 +198,8 @@
     showStatus('正在比对，请稍候…');
     try {
       const body = mode === 'csv'
-        ? { mode: 'csv', csv: $('csv').value, dest_dir: destDir }
-        : { mode: 'pair', left: $('left').value, right: $('right').value, dest_dir: destDir };
+        ? { mode: 'csv', csv: $('csv').value }
+        : { mode: 'pair', left: $('left').value, right: $('right').value };
       const data = await postJson('api/run', body);
 
       const summary = (data.code === 0 || data.code === 1) ? data.summary : null;
@@ -215,6 +216,12 @@
         link.hidden = false;
       } else {
         link.hidden = true;
+      }
+      openFolderToken = data.open_folder_token || '';
+      if (openFolderToken && data.report_path) {
+        $('saveLink').textContent = data.report_path;
+        $('saveLink').title = '打开报告所在文件夹';
+        $('saveLocation').hidden = false;
       }
       log.textContent = data.log || '';
       log.hidden = data.code !== 2;

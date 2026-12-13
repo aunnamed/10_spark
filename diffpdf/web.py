@@ -15,8 +15,6 @@ from pathlib import Path
 import webcore
 import diffpdf as core
 
-REPORT_DIR = webcore.PROJECT_ROOT / "reports"
-
 
 def _text(value) -> str:
     return str(value or "").strip().strip('"')
@@ -61,18 +59,11 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
             raise ValueError("左侧与右侧类型冲突：请两侧都选文件，或两侧都选文件夹。")
         left, right = str(left_path), str(right_path)
 
-    raw_dest = _text(payload.get("dest_dir"))
-    if raw_dest:
-        dest = Path(raw_dest).expanduser()
-        try:
-            dest.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise ValueError(f"无法创建保存目录：{exc}") from exc
-        if not dest.is_dir():
-            raise ValueError("保存位置必须是文件夹。")
+    if mode == "csv":
+        dest = csv_path.resolve().parent
     else:
-        dest = REPORT_DIR
-        dest.mkdir(parents=True, exist_ok=True)
+        left_path = left_path.resolve()
+        dest = left_path if left_path.is_dir() else left_path.parent
     out = dest / f"diff_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}.html"
 
     opts = core.DiffOptions(
@@ -130,4 +121,5 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
         result["summary"] = summary
     if out.is_file():
         result["report_url"] = webcore.register_file(out)
+        result["open_folder_token"] = webcore.register_folder(out.parent)
     return result

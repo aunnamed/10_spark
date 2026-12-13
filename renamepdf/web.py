@@ -1,12 +1,10 @@
 """renamepdf 的 Web 接口：固定使用默认命名规则，支持反向操作（删除文件名片段）。
 
-保存位置与原文件所在目录相同则原地改名；选择其他文件夹则复制文件到该目录后再改名，
-原文件保持不动。
+各 PDF 在原文件所在目录原地改名。
 """
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import webcore
@@ -42,18 +40,6 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
 
     targets = _targets(payload)
 
-    raw_dest = str(payload.get("dest_dir") or "").strip().strip('"')
-    if not raw_dest:
-        raise ValueError("请选择保存位置。")
-    dest = Path(raw_dest).expanduser()
-    try:
-        dest.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise ValueError(f"无法创建保存目录：{exc}") from exc
-    if not dest.is_dir():
-        raise ValueError("保存位置必须是文件夹。")
-    dest = dest.resolve()
-
     reverse = bool(payload.get("reverse", False))
     use_prefix = bool(payload.get("use_prefix", True))
     use_suffix = bool(payload.get("use_suffix", True))
@@ -64,20 +50,18 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
     if not pdfs:
         raise ValueError(f"没有找到 PDF 文件：{'、'.join(str(t) for t in targets)}")
 
-    work_paths: list[Path] = []
-    for pdf in pdfs:
-        pdf = pdf.resolve()
-        if dest == pdf.parent:            # 保存到原目录：直接改原文件
-            work_paths.append(pdf)
-            continue
-        output = dest / pdf.name
-        if output.exists():               # 多选的文件可能重名，避免覆盖
-            output = core.unique_target(output)
-        try:
-            shutil.copy2(pdf, output)
-        except OSError as exc:
-            raise ValueError(f"复制失败 {pdf.name}：{exc}") from exc
-        work_paths.append(output)
+    work_paths = [pdf.resolve() for pdf in pdfs]
+    save_locations = []
+    seen_folders = set()
+    for pdf in work_paths:
+        folder = pdf.parent
+        key = str(folder).casefold()
+        if key not in seen_folders:
+            seen_folders.add(key)
+            save_locations.append({
+                "path": str(folder),
+                "open_folder_token": webcore.register_folder(folder),
+            })
 
     opts = core.RenameOptions(
         paths=tuple(work_paths),
@@ -116,7 +100,6 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
         "code": code,
         "records": records,
         "counts": counts,
-        "dest_dir": str(dest),
-        "open_folder_token": webcore.register_folder(dest),
+        "save_locations": save_locations,
         "log": log,
     }

@@ -24,19 +24,13 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
         raise ValueError("请选择 .pdf 或 .csv 文件。")
     src = src.resolve()
 
-    raw_dest = str(payload.get("dest_dir") or "").strip().strip('"')
-    if not raw_dest:
-        raise ValueError("请选择保存位置。")
-    dest = Path(raw_dest).expanduser()
-    try:
-        dest.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise ValueError(f"无法创建保存目录：{exc}") from exc
-    if not dest.is_dir():
-        raise ValueError("保存位置必须是文件夹。")
-    dest = dest.resolve()
     excel = payload.get("excel", True) is not False
-    out_path = dest / (src.stem + ("_bom.xlsx" if excel else "_bom.csv"))
+    out_path = src.parent / (src.stem + ("_bom.xlsx" if excel else "_bom.csv"))
+    base_path = out_path
+    index = 1
+    while out_path.exists():
+        out_path = base_path.with_name(f"{base_path.stem}_{index}{base_path.suffix}")
+        index += 1
 
     pattern = "{col1}.pdf" if src.suffix.lower() == ".pdf" else "{col1}.csv"
     argv = [

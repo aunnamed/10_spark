@@ -1,11 +1,10 @@
 """addtrialmark 的 Web 接口：固定使用默认印章参数，支持反向操作（删除印章）。
 
-保存位置与原文件所在目录相同则覆盖原文件，选择其他文件夹则生成新文件。
+各 PDF 在原文件所在目录原地处理。
 """
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import webcore
@@ -41,32 +40,8 @@ def _targets(payload: dict) -> list[Path]:
     return targets
 
 
-def _unique(target: Path) -> Path:
-    """目标文件已存在时追加 _1、_2 …，避免覆盖。"""
-    if not target.exists():
-        return target
-    index = 1
-    while True:
-        candidate = target.with_name(f"{target.stem}_{index}{target.suffix}")
-        if not candidate.exists():
-            return candidate
-        index += 1
-
-
 def _run(payload: dict) -> dict:
     targets = _targets(payload)
-
-    raw_dest = str(payload.get("dest_dir") or "").strip().strip('"')
-    if not raw_dest:
-        raise ValueError("请选择保存位置。")
-    dest = Path(raw_dest).expanduser()
-    try:
-        dest.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise ValueError(f"无法创建保存目录：{exc}") from exc
-    if not dest.is_dir():
-        raise ValueError("保存位置必须是文件夹。")
-    dest = dest.resolve()
 
     reverse = bool(payload.get("reverse", False))
     opts = core.StampOptions(
@@ -90,33 +65,26 @@ def _run(payload: dict) -> dict:
             processed = []
             for pdf in pdfs:
                 pdf = pdf.resolve()
-                if dest == pdf.parent:        # 保存到原目录：直接处理原文件
-                    if core.process(pdf, opts, font_obj, builtin):
-                        processed.append(pdf.name)
-                    continue
-
-                output = dest / pdf.name
-                if output.exists():           # 多选的文件可能重名，避免覆盖
-                    output = _unique(output)
-                try:
-                    shutil.copy2(pdf, output)
-                except OSError as exc:
-                    core.ERRORS.append(f"× 复制失败 {pdf.name}: {exc}")
-                    continue
-                changed = core.process(output, opts, font_obj, builtin)
-                if not changed:               # 没改动就删掉复制出来的副本
-                    try:
-                        output.unlink()
-                    except OSError:
-                        pass
-                if changed:
-                    processed.append(output.name)
+                if core.process(pdf, opts, font_obj, builtin):
+                    processed.append(pdf.name)
 
             captured_err = webcore.text_of(err)
             captured_out = webcore.text_of(out)
 
     if not pdfs:
         raise ValueError(f"没有找到 PDF 文件：{'、'.join(str(t) for t in targets)}")
+
+    save_locations = []
+    seen_folders = set()
+    for pdf in pdfs:
+        folder = pdf.resolve().parent
+        key = str(folder).casefold()
+        if key not in seen_folders:
+            seen_folders.add(key)
+            save_locations.append({
+                "path": str(folder),
+                "open_folder_token": webcore.register_folder(folder),
+            })
 
     lines = []
     if reverse:
@@ -133,7 +101,7 @@ def _run(payload: dict) -> dict:
         lines.append(f"共检查 {len(pdfs)} 个 PDF，实际修改 {len(processed)} 个文件。")
         if processed:
             lines.append("已盖章：" + "、".join(processed))
-    lines.append(f"保存位置：{dest}")
+    lines.append("保存位置：" + "、".join(item["path"] for item in save_locations))
     if invalid:
         lines.append("无效路径：" + "、".join(str(item) for item in invalid))
     for message in core.ERRORS:
@@ -148,7 +116,6 @@ def _run(payload: dict) -> dict:
         "total": len(pdfs),
         "processed": processed,
         "errors": list(core.ERRORS),
-        "dest_dir": str(dest),
-        "open_folder_token": webcore.register_folder(dest),
+        "save_locations": save_locations,
         "log": "\n".join(lines),
     }

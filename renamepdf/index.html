@@ -48,9 +48,7 @@
       <h2>处理结果</h2>
       <span id="resultsMeta"></span>
     </div>
-    <div class="actions right" id="folderRow" style="margin-top:0" hidden>
-      <button class="btn" id="openFolderBtn" type="button">打开处理后文件所在文件夹</button>
-    </div>
+    <p class="status" id="saveLocation" hidden>保存位置：<span id="saveLinks"></span></p>
     <div class="table-wrap">
       <table class="plain">
         <thead><tr><th>原文件名</th><th>新文件名 / 结果</th><th>说明</th></tr></thead>
@@ -72,7 +70,6 @@
   const reverse = $('reverse');
   const usePrefix = $('usePrefix');
   const useSuffix = $('useSuffix');
-  let openFolderToken = '';
   let selectedPaths = [];        // 多选得到的文件列表；手工输入时为空
 
   function updateButton() {
@@ -134,41 +131,41 @@
     unchanged: ['无需改动', ''],
   };
 
-  $('openFolderBtn').addEventListener('click', async () => {
-    const button = $('openFolderBtn');
-    button.disabled = true;
+  function renderSaveLocations(locations) {
+    const container = $('saveLinks');
+    container.replaceChildren();
+    locations.forEach((location, index) => {
+      if (index) container.appendChild(document.createElement('br'));
+      const link = document.createElement('a');
+      link.href = '#';
+      link.dataset.token = location.open_folder_token;
+      link.textContent = location.path;
+      link.title = '打开保存文件夹';
+      container.appendChild(link);
+    });
+    $('saveLocation').hidden = !locations.length;
+  }
+
+  $('saveLinks').addEventListener('click', async (event) => {
+    const link = event.target.closest('a');
+    if (!link) return;
+    event.preventDefault();
     try {
-      await openFolder(openFolderToken);
+      await openFolder(link.dataset.token);
     } catch (error) {
       showStatus(error.message, true);
-    } finally {
-      button.disabled = false;
     }
   });
 
   runBtn.addEventListener('click', async () => {
-    let destDir = '';
-    try {
-      destDir = await pickPath({
-        kind: 'dir',
-        title: '选择保存位置',
-        start: selectedPaths[0] || input.value,
-      });
-    } catch (error) {
-      showStatus(error.message, true);
-      return;
-    }
-    if (!destDir) return;
-
-    openFolderToken = '';
-    $('folderRow').hidden = true;
+    $('saveLocation').hidden = true;
+    $('saveLinks').replaceChildren();
     runBtn.disabled = true;
     showProgress();
     runBtn.textContent = '处理中…';
     showStatus('正在读取 PDF 文字，请稍候…');
     try {
       const body = {
-        dest_dir: destDir,
         reverse: reverse.checked,
         use_prefix: usePrefix.checked,
         use_suffix: useSuffix.checked,
@@ -227,7 +224,7 @@
     if (counts.failed) parts.push(`失败 ${counts.failed}`);
     if (counts.unchanged) parts.push(`无需改动 ${counts.unchanged}`);
     const summary = parts.join(' · ') || '没有可处理的内容';
-    $('resultsMeta').textContent = data.dest_dir ? `${summary} · ${data.dest_dir}` : summary;
+    $('resultsMeta').textContent = summary;
 
     const log = $('log');
     if (data.log) {
@@ -236,8 +233,7 @@
     } else {
       log.hidden = true;
     }
-    openFolderToken = data.open_folder_token || '';
-    $('folderRow').hidden = !openFolderToken;
+    renderSaveLocations(data.save_locations || []);
     results.hidden = false;
   }
 

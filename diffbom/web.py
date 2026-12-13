@@ -36,17 +36,7 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
 
     left = _bom_path(payload, "left", "旧版")
     right = _bom_path(payload, "right", "新版")
-    raw_dest = str(payload.get("dest_dir") or "").strip().strip('"')
-    if not raw_dest:
-        raise ValueError("请选择报告保存位置。")
-    dest = Path(raw_dest).expanduser()
-    try:
-        dest.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise ValueError(f"无法创建保存目录：{exc}") from exc
-    if not dest.is_dir():
-        raise ValueError("保存位置必须是文件夹。")
-    dest = dest.resolve()
+    dest = left.parent
     try:
         with webcore.capture_output() as (out, err):
             result = core.compare_files(left, right)
@@ -65,5 +55,6 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
         "differences": result["differences"],
         "report_url": report_url,
         "output_path": str(report_path),
+        "open_folder_token": webcore.register_folder(report_path.parent),
         "log": log,
     }
