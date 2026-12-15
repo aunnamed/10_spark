@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
 import difflib
 import html
 import sys
 from datetime import date, datetime, time
 from pathlib import Path
+from typing import Annotated, Optional
+
+import typer
 
 ENCODINGS = ("utf-8-sig", "gbk", "gb18030", "utf-8", "big5")
 SUPPORTED_SUFFIXES = {".csv", ".xlsx", ".xlsm"}
@@ -392,36 +394,66 @@ document.querySelectorAll('.sheet').forEach((sheet) => {{
 </body></html>"""
 
 
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="diffbom.py", description="比较两个 BOM 文件的内容差异")
-    parser.add_argument("left", help="旧版 BOM，支持 CSV/XLSX/XLSM")
-    parser.add_argument("right", help="新版 BOM，支持 CSV/XLSX/XLSM")
-    parser.add_argument("-o", "--report", help="同时生成 HTML 对比报告")
-    args = parser.parse_args(argv)
+app = typer.Typer(add_completion=False,
+                  context_settings={"help_option_names": ["-h", "--help"]})
+
+
+@app.command()
+def compare(
+    left: Annotated[
+        Path,
+        typer.Argument(help="旧版 BOM，支持 CSV/XLSX/XLSM"),
+    ],
+    right: Annotated[
+        Path,
+        typer.Argument(help="新版 BOM，支持 CSV/XLSX/XLSM"),
+    ],
+    report: Annotated[
+        Optional[Path],
+        typer.Option("-o", "--report", help="同时生成 HTML 对比报告"),
+    ] = None,
+) -> None:
+    # 参数问题统一按用法错误处理（退出码 2），与 mkbom 一致
+    for path in (left, right):
+        if not path.exists():
+            raise typer.BadParameter(f"文件不存在：{path}")
+        if path.suffix.lower() not in SUPPORTED_SUFFIXES:
+            raise typer.BadParameter(f"仅支持 .csv、.xlsx、.xlsm 文件：{path}")
 
     try:
-        result = compare_files(Path(args.left), Path(args.right))
-        if args.report:
-            report = Path(args.report).expanduser()
-            report.parent.mkdir(parents=True, exist_ok=True)
-            report.write_text(build_html(result), encoding="utf-8")
+        result = compare_files(left, right)
+        if report:
+            target = report.expanduser()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(build_html(result), encoding="utf-8")
     except Exception as exc:
-        print(f"[error] {exc}", file=sys.stderr)
-        return 2
+        typer.echo(f"[error] {exc}", err=True)
+        raise typer.Exit(code=2)
 
     summary = result["summary"]
-    print(f"旧版：{summary['left_file']}")
-    print(f"新版：{summary['right_file']}")
-    if args.report:
-        print(f"报告：{Path(args.report).expanduser().resolve()}")
+    typer.echo(f"旧版：{summary['left_file']}")
+    typer.echo(f"新版：{summary['right_file']}")
+    if report:
+        typer.echo(f"报告：{report.expanduser().resolve()}")
     if result["same"]:
-        print("内容一致，没有发现差异。")
-        return 0
+        typer.echo("内容一致，没有发现差异。")
+        return
 
-    print(f"发现 {summary['diff_cells']} 处内容差异：")
+    typer.echo(f"发现 {summary['diff_cells']} 处内容差异：")
     for item in result["differences"]:
-        print(f"[{item['sheet']}] {item['cell']} {item['kind']}：{item['left']} -> {item['right']}")
-    return 1
+        typer.echo(f"[{item['sheet']}] {item['cell']} {item['kind']}：{item['left']} -> {item['right']}")
+    raise typer.Exit(code=1)
+
+
+def main(argv=None) -> int:
+    """程序化入口：按命令行方式解析 argv 并执行，返回退出码（diffbom/web.py 使用）。"""
+    args = sys.argv[1:] if argv is None else list(argv)
+    try:
+        app(args, prog_name="diffbom.py")
+    except SystemExit as exc:
+        code = exc.code
+        return 0 if code is None else int(code)
+    return 0
 
 
 if __name__ == "__main__":
