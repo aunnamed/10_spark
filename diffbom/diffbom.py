@@ -282,15 +282,15 @@ def build_html(result: dict) -> str:
 
     def render_table(sheet: dict, side: str) -> str:
         columns = "".join(
-            '<th class="placeholder"></th>' if number is None
-            else f"<th>{get_column_letter(number)}</th>"
-            for number in sheet[f"{side}_columns"]
+            f'<th class="placeholder">{get_column_letter(index)}</th>' if number is None
+            else f"<th>{get_column_letter(index)}</th>"
+            for index, number in enumerate(sheet[f"{side}_columns"], start=1)
         )
         number_key = f"{side}_number"
         diff_key = f"{side}_diff"
         diff_class = "diff-old" if side == "left" else "diff-new"
         body = []
-        for row in sheet["rows"]:
+        for display_number, row in enumerate(sheet["rows"], start=1):
             placeholder = row[number_key] is None
             number_class = "row-number placeholder" if placeholder else (
                 f"row-number {diff_class}" if any(row[diff_key]) else "row-number"
@@ -301,7 +301,7 @@ def build_html(result: dict) -> str:
                 for value, diff, column in zip(row[side], row[diff_key], sheet[f"{side}_columns"])
             )
             body.append(
-                f'<tr><td class="{number_class}">{escape(row[number_key])}</td>{cells}</tr>'
+                f'<tr><td class="{number_class}">{display_number}</td>{cells}</tr>'
             )
         return (
             '<div class="table-wrap"><table><thead><tr><th class="row-number">行</th>'
@@ -348,6 +348,7 @@ td {{ min-width: 90px; max-width: 420px; white-space: pre-wrap; overflow-wrap: a
 .diff-old {{ background: #dcfce7; color: #166534; font-weight: 600; }}
 .diff-new {{ background: #fee2e2; color: #b91c1c; font-weight: 600; }}
 .placeholder {{ background: #e5e7eb; color: transparent; }}
+th.placeholder, .row-number.placeholder {{ color: #6b7280; }}
 </style>
 </head>
 <body><main>
@@ -359,22 +360,48 @@ td {{ min-width: 90px; max-width: 420px; white-space: pre-wrap; overflow-wrap: a
 document.querySelectorAll('.sheet').forEach((sheet) => {{
   const areas = sheet.querySelectorAll('.table-wrap');
   if (areas.length !== 2) return;
+
+  const tables = Array.from(areas, (area) => area.querySelector('table'));
+  const headers = tables.map((table) => Array.from(table.rows[0].cells));
+  const columnWidths = headers[0].map((_, index) => Math.ceil(Math.max(
+    ...headers.map((cells) => cells[index].getBoundingClientRect().width),
+  )));
+  headers.forEach((cells) => cells.forEach((cell, index) => {{
+    const width = columnWidths[index] + 'px';
+    cell.style.width = width;
+    cell.style.minWidth = width;
+    cell.style.maxWidth = width;
+  }}));
+  tables.forEach((table) => {{ table.style.tableLayout = 'fixed'; }});
+
+  function alignRows() {{
+    for (let index = 0; index < tables[0].rows.length; index++) {{
+      const rows = tables.map((table) => table.rows[index]);
+      rows.forEach((row) => {{ row.style.height = ''; }});
+      const height = Math.max(...rows.map((row) => row.getBoundingClientRect().height));
+      rows.forEach((row) => {{ row.style.height = height + 'px'; }});
+    }}
+  }}
+  alignRows();
+
   let resizing = false;
   const observer = new ResizeObserver((entries) => {{
-    if (resizing) return;
-    for (const entry of entries) {{
-      const source = entry.target;
-      const target = source === areas[0] ? areas[1] : areas[0];
-      const sourceRect = source.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      if (Math.abs(sourceRect.width - targetRect.width) < 2 &&
-          Math.abs(sourceRect.height - targetRect.height) < 2) continue;
-      resizing = true;
-      target.style.width = sourceRect.width + 'px';
-      target.style.height = sourceRect.height + 'px';
-      requestAnimationFrame(() => {{ resizing = false; }});
-      break;
+    if (!resizing) {{
+      for (const entry of entries) {{
+        const source = entry.target;
+        const target = source === areas[0] ? areas[1] : areas[0];
+        const sourceRect = source.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        if (Math.abs(sourceRect.width - targetRect.width) < 2 &&
+            Math.abs(sourceRect.height - targetRect.height) < 2) continue;
+        resizing = true;
+        target.style.width = sourceRect.width + 'px';
+        target.style.height = sourceRect.height + 'px';
+        requestAnimationFrame(() => {{ resizing = false; }});
+        break;
+      }}
     }}
+    requestAnimationFrame(alignRows);
   }});
   areas.forEach((area) => observer.observe(area));
 
