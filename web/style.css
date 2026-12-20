@@ -477,17 +477,6 @@ select { appearance: auto; }
 .results-head h2 { margin: 0; font-size: 19px; letter-spacing: -0.01em; }
 .results-head span { color: var(--muted); font-size: 13px; word-break: break-all; }
 
-.report-frame {
-  display: block;
-  width: 100%;
-  height: 78vh;
-  min-height: 420px;
-  margin-top: 14px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-}
-
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));

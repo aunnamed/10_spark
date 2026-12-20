@@ -52,7 +52,6 @@
     <div class="actions right" style="margin-top:0">
       <a class="btn" id="reportLink" href="#" target="_blank" rel="noopener" hidden>打开对比报告</a>
     </div>
-    <iframe class="report-frame" id="reportFrame" title="BOM 对比报告" hidden></iframe>
     <pre class="log" id="log" hidden></pre>
   </section>
 </main>
@@ -75,10 +74,8 @@
     openFolderToken = '';
     $('saveLocation').hidden = true;
     $('saveLink').textContent = '';
-    $('reportLink').hidden = true;
     $('reportLink').href = '#';
-    $('reportFrame').hidden = true;
-    $('reportFrame').removeAttribute('src');
+    $('reportLink').hidden = true;
     $('log').textContent = '';
     $('log').hidden = true;
   }
@@ -132,12 +129,10 @@
         right: $('right').value,
       });
       const summary = data.summary;
-      $('resultsMeta').textContent = `共比较 ${summary.compared_cells} 个单元格 · 发现 ${summary.diff_cells} 处差异`;
+      $('resultsMeta').textContent = `差异 ${summary.diff_cells} 项 / 共对比 ${summary.compared_cells} 项`;
       if (data.report_url) {
         $('reportLink').href = data.report_url;
         $('reportLink').hidden = false;
-        $('reportFrame').src = data.report_url;
-        $('reportFrame').hidden = false;
       }
       openFolderToken = data.open_folder_token || '';
       if (openFolderToken && data.output_path) {

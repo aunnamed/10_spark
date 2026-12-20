@@ -88,7 +88,7 @@
       "id": "diffbom",
       "name": "BOM 差异比对",
       "description": "比较 CSV 或 Excel BOM 的内容差异，生成 HTML 对比报告。",
-      "version": "1.9.1",
+      "version": "1.9.2",
       "enabled": true,
       "entry": "diffbom/diffbom.py",
       "web": "diffbom/web.py",
