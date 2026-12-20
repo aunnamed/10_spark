@@ -2,14 +2,20 @@
   "_说明": "功能模块配置文件。增减功能模块请编辑 modules 数组：id 唯一；entry 为脚本、web 为 Web 接口、page 为页面，均相对本文件；version 为脚本版本号；enabled=false 可临时隐藏。修改后需重启 server.py 生效。server 与 update 两项属于本机设置，在线更新时会被保留。",
   "site_title": "图纸处理工具集",
   "site_subtitle": "PDF 与 BOM 批处理工具，全部在本机运行，文件不会上传到外部网络。",
-  "version": "1.17.0",
+  "version": "1.20.0",
   "core_files": [
     "server.py",
     "webcore.py",
+    "transfer.py",
     "web/home.html",
     "web/style.css",
     "web/complete.js"
   ],
+  "installer": {
+    "_说明": "一键安装脚本的版本号；更新时随主程序一起从更新源同步，本机可直接覆盖。",
+    "version": "1.1.0",
+    "file": "installer.py"
+  },
   "server": {
     "_说明": "内网服务器部署时把 host 改成 0.0.0.0，其他电脑才能访问；本机自用保持 127.0.0.1 即可。",
     "host": "127.0.0.1",
@@ -21,6 +27,11 @@
     "enabled": true,
     "remote_base_url": "",
     "check_on_load": true
+  },
+  "transfer": {
+    "_说明": "两台电脑的中转目录：shared_dir 填映射盘或 UNC 路径，两台电脑指向同一目录；右键菜单通过本机 server.py 接口复制/剪切文件。",
+    "enabled": true,
+    "shared_dir": "Z:\\transfer"
   },
   "modules": [
     {
@@ -77,7 +88,7 @@
       "id": "diffbom",
       "name": "BOM 差异比对",
       "description": "比较 CSV 或 Excel BOM 的内容差异，生成 HTML 对比报告。",
-      "version": "1.7.0",
+      "version": "1.9.1",
       "enabled": true,
       "entry": "diffbom/diffbom.py",
       "web": "diffbom/web.py",

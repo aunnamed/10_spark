@@ -6,6 +6,7 @@ import csv
 import difflib
 import html
 import sys
+from collections import deque
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Annotated, Optional
@@ -15,9 +16,25 @@ import typer
 ENCODINGS = ("utf-8-sig", "gbk", "gb18030", "utf-8", "big5")
 SUPPORTED_SUFFIXES = {".csv", ".xlsx", ".xlsm"}
 
+# 零件号列的备选表头，与 mkbom 的 HEADER_ALIASES["part"] 保持一致
+PART_KEY_ALIASES = ("代号", "零件号", "图号", "零件代号", "partno", "partnumber")
+
+
+def _column_letter(number: int) -> str:
+    """把 1 开始的列号转成 Excel 列字母，避免仅为格式化地址导入 openpyxl。"""
+    letters = ""
+    while number:
+        number, remainder = divmod(number - 1, 26)
+        letters = chr(65 + remainder) + letters
+    return letters
+
 
 def _text(value) -> str:
-    """统一 CSV 与 Excel 的单元格表示，避免数字 1 与文本 1 被误判。"""
+    """统一 CSV 与 Excel 的单元格表示，避免数字 1 与文本 1 被误判。
+
+    去掉首尾空白：导出表格常用空格或换行填充“空白”单元格，
+    这些不可见字符不应被当成内容差异。
+    """
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -26,7 +43,7 @@ def _text(value) -> str:
         return value.isoformat()
     if isinstance(value, float):
         return str(int(value)) if value.is_integer() else format(value, ".15g")
-    return str(value).replace("\r\n", "\n").replace("\r", "\n")
+    return str(value).replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 def _trim(rows) -> list[list[str]]:
@@ -81,8 +98,6 @@ def load_bom(path: Path) -> dict[str, list[list[str]]]:
 
 def _aligned_differences(sheet: dict) -> list[dict]:
     """只统计对齐后的实际内容差异，不把后续相同行的位移计入。"""
-    from openpyxl.utils import get_column_letter
-
     differences = []
     for row in sheet["rows"]:
         row_number = row["left_number"] or row["right_number"]
@@ -95,7 +110,7 @@ def _aligned_differences(sheet: dict) -> list[dict]:
             column_number = sheet["left_columns"][col_index] or sheet["right_columns"][col_index]
             differences.append({
                 "sheet": sheet["name"],
-                "cell": f"{get_column_letter(column_number)}{row_number}",
+                "cell": f"{_column_letter(column_number)}{row_number}",
                 "kind": kind,
                 "left": old,
                 "right": new,
@@ -129,6 +144,83 @@ def _lcs_pairs(left: list[str], right: list[str]) -> list[tuple[int, int]]:
     return pairs
 
 
+def _is_part_header(header: str) -> bool:
+    """识别零件号列表头，兼容 mkbom 中的同义列名。"""
+    key = str(header).strip().lower().replace(" ", "")
+    if not key:
+        return False
+    for alias in PART_KEY_ALIASES:
+        if key == alias:
+            return True
+        if len(alias) >= 2 and (key.startswith(alias) or key.endswith(alias)):
+            return True
+    return False
+
+
+def _find_part_column(headers: list[str], mapping: list[Optional[int]]) -> Optional[int]:
+    """在列对齐结果中找到零件号列的位置，找不到返回 None。"""
+    for index, header in enumerate(headers):
+        if not _is_part_header(header):
+            continue
+        try:
+            return mapping.index(index)
+        except ValueError:
+            return None
+    return None
+
+
+def _row_key(row: list[str], part_col: int) -> str:
+    """数据行主键：优先用零件号；没有零件号时用整行内容避免误配。"""
+    part = (row[part_col] if part_col < len(row) else "").strip()
+    if part:
+        return "part:" + part.casefold()
+    return "row:" + "\x1f".join(row)
+
+
+def _match_rows_by_key(left: list[list[str]], right: list[list[str]],
+                       left_col: int, right_col: int) -> list[tuple[Optional[int], Optional[int]]]:
+    """首行按表头配对，其余数据行按零件号主键配对。
+
+    重复零件号按出现顺序一一对应；只在一侧存在的行单独成行，
+    这样插入或删除行不会把后续行整体错位。
+    """
+    units: list[tuple[Optional[int], Optional[int]]] = []
+    left_start = 1 if left else 0
+    right_start = 1 if right else 0
+    if left_start and right_start:
+        units.append((0, 0))
+    elif left_start:
+        units.append((0, None))
+    elif right_start:
+        units.append((None, 0))
+
+    right_queues: dict[str, deque[int]] = {}
+    for index in range(right_start, len(right)):
+        right_queues.setdefault(_row_key(right[index], right_col), deque()).append(index)
+
+    matched_right: set[int] = set()
+    data_units: list[tuple[Optional[int], Optional[int]]] = []
+    for index in range(left_start, len(left)):
+        queue = right_queues.get(_row_key(left[index], left_col))
+        if queue:
+            right_index = queue.popleft()
+            matched_right.add(right_index)
+            data_units.append((index, right_index))
+        else:
+            data_units.append((index, None))
+
+    right_only = [index for index in range(right_start, len(right))
+                  if index not in matched_right]
+    # 仅新版的行插到右侧前一个已匹配行之后，并按右表原顺序排列
+    for right_index in reversed(right_only):
+        anchor = -1
+        for position, (_left_index, matched) in enumerate(data_units):
+            if matched is not None and matched < right_index:
+                anchor = position
+        data_units.insert(anchor + 1, (None, right_index))
+    return units + data_units
+
+
 def _align_sheet(name: str, left: list[list[str]], right: list[list[str]]) -> dict:
     """先对齐列再对齐行，行列增删均在另一侧留下灰色占位。"""
     left_width = max((len(row) for row in left), default=0)
@@ -145,10 +237,14 @@ def _align_sheet(name: str, left: list[list[str]], right: list[list[str]]) -> di
     right_headers = [signature[0] if signature else "" for signature in right_signatures]
     # BOM 通常有表头；优先按表头匹配列，避免新增行改变整列签名后无法对齐
     has_headers = any(left_headers) or any(right_headers)
-    pairs = _lcs_pairs(
-        left_headers if has_headers else left_signatures,
-        right_headers if has_headers else right_signatures,
-    )
+    if has_headers:
+        # 表头比较忽略大小写与首尾空格，避免 PartNo/partno 被当成两列
+        pairs = _lcs_pairs(
+            [header.strip().casefold() for header in left_headers],
+            [header.strip().casefold() for header in right_headers],
+        )
+    else:
+        pairs = _lcs_pairs(left_signatures, right_signatures)
     column_map = []
     previous_left = previous_right = -1
     for left_index, right_index in [*pairs, (left_width, right_width)]:
@@ -177,37 +273,49 @@ def _align_sheet(name: str, left: list[list[str]], right: list[list[str]]) -> di
 
     projected_left = [project(row, left_map) for row in left]
     projected_right = [project(row, right_map) for row in right]
-    # 行匹配只看两侧共有的列，避免新增列让整列后续内容被误判为行变化
-    left_keys = [tuple(row[col] for col in common_columns) for row in projected_left]
-    right_keys = [tuple(row[col] for col in common_columns) for row in projected_right]
-    matcher = difflib.SequenceMatcher(None, left_keys, right_keys, autojunk=False)
-    aligned = []
     width = len(column_map)
-    for _tag, left_start, left_end, right_start, right_end in matcher.get_opcodes():
-        block = max(left_end - left_start, right_end - right_start)
-        for offset in range(block):
-            left_index = left_start + offset
-            right_index = right_start + offset
-            has_left = left_index < left_end
-            has_right = right_index < right_end
-            left_row = projected_left[left_index] if has_left else [""] * width
-            right_row = projected_right[right_index] if has_right else [""] * width
-            left_diff = [
-                has_left and left_map[col] is not None and left_row[col] != right_row[col]
-                for col in range(width)
-            ]
-            right_diff = [
-                has_right and right_map[col] is not None and right_row[col] != left_row[col]
-                for col in range(width)
-            ]
-            aligned.append({
-                "left_number": left_index + 1 if has_left else None,
-                "right_number": right_index + 1 if has_right else None,
-                "left": left_row,
-                "right": right_row,
-                "left_diff": left_diff,
-                "right_diff": right_diff,
-            })
+    left_key_col = _find_part_column(left_headers, left_map)
+    right_key_col = _find_part_column(right_headers, right_map)
+    if left_key_col is not None and right_key_col is not None:
+        # 按零件号主键匹配数据行，插入/删除行不会让后续行整体错位
+        row_units = _match_rows_by_key(projected_left, projected_right,
+                                       left_key_col, right_key_col)
+    else:
+        # 找不到零件号列时退回整行匹配，保持原有行为
+        left_keys = [tuple(row[col] for col in common_columns) for row in projected_left]
+        right_keys = [tuple(row[col] for col in common_columns) for row in projected_right]
+        matcher = difflib.SequenceMatcher(None, left_keys, right_keys, autojunk=False)
+        row_units = []
+        for _tag, left_start, left_end, right_start, right_end in matcher.get_opcodes():
+            block = max(left_end - left_start, right_end - right_start)
+            for offset in range(block):
+                left_index = left_start + offset
+                right_index = right_start + offset
+                row_units.append((left_index if left_index < left_end else None,
+                                  right_index if right_index < right_end else None))
+
+    aligned = []
+    for left_index, right_index in row_units:
+        has_left = left_index is not None
+        has_right = right_index is not None
+        left_row = projected_left[left_index] if has_left else [""] * width
+        right_row = projected_right[right_index] if has_right else [""] * width
+        left_diff = [
+            has_left and left_map[col] is not None and left_row[col] != right_row[col]
+            for col in range(width)
+        ]
+        right_diff = [
+            has_right and right_map[col] is not None and right_row[col] != left_row[col]
+            for col in range(width)
+        ]
+        aligned.append({
+            "left_number": left_index + 1 if has_left else None,
+            "right_number": right_index + 1 if has_right else None,
+            "left": left_row,
+            "right": right_row,
+            "left_diff": left_diff,
+            "right_diff": right_diff,
+        })
     return {
         "name": name,
         "width": width,
@@ -273,8 +381,6 @@ def compare_files(left_path: Path, right_path: Path) -> dict:
 
 def build_html(result: dict) -> str:
     """左右分屏显示完整 BOM，容器尺寸与滚动位置保持同步。"""
-    from openpyxl.utils import get_column_letter
-
     summary = result["summary"]
 
     def escape(value) -> str:
@@ -282,8 +388,8 @@ def build_html(result: dict) -> str:
 
     def render_table(sheet: dict, side: str) -> str:
         columns = "".join(
-            f'<th class="placeholder">{get_column_letter(index)}</th>' if number is None
-            else f"<th>{get_column_letter(index)}</th>"
+            f'<th class="placeholder">{_column_letter(index)}</th>' if number is None
+            else f"<th>{_column_letter(index)}</th>"
             for index, number in enumerate(sheet[f"{side}_columns"], start=1)
         )
         number_key = f"{side}_number"
@@ -375,14 +481,34 @@ document.querySelectorAll('.sheet').forEach((sheet) => {{
   tables.forEach((table) => {{ table.style.tableLayout = 'fixed'; }});
 
   function alignRows() {{
-    for (let index = 0; index < tables[0].rows.length; index++) {{
-      const rows = tables.map((table) => table.rows[index]);
-      rows.forEach((row) => {{ row.style.height = ''; }});
-      const height = Math.max(...rows.map((row) => row.getBoundingClientRect().height));
-      rows.forEach((row) => {{ row.style.height = height + 'px'; }});
+    const rowCount = Math.max(...tables.map((table) => table.rows.length));
+    // 读写分离：先批量清空，再统一读取，最后批量写入。
+    // 逐行读写会让每行都触发一次整表布局，大表下会卡住数秒。
+    tables.forEach((table) => {{
+      for (const row of table.rows) row.style.height = '';
+    }});
+    const heights = new Array(rowCount);
+    for (let index = 0; index < rowCount; index++) {{
+      heights[index] = Math.max(...tables.map((table) => {{
+        const row = table.rows[index];
+        return row ? row.getBoundingClientRect().height : 0;
+      }}));
     }}
+    tables.forEach((table) => {{
+      for (let index = 0; index < table.rows.length; index++) {{
+        table.rows[index].style.height = heights[index] + 'px';
+      }}
+    }});
   }}
-  alignRows();
+
+  let alignTimer = 0;
+  function scheduleAlign() {{
+    clearTimeout(alignTimer);
+    alignTimer = setTimeout(alignRows, 120);
+  }}
+
+  // 先让表格完成首次绘制，再做行高对齐，避免打开报告时白屏
+  requestAnimationFrame(() => requestAnimationFrame(alignRows));
 
   let resizing = false;
   const observer = new ResizeObserver((entries) => {{
@@ -401,7 +527,7 @@ document.querySelectorAll('.sheet').forEach((sheet) => {{
         break;
       }}
     }}
-    requestAnimationFrame(alignRows);
+    requestAnimationFrame(scheduleAlign);
   }});
   areas.forEach((area) => observer.observe(area));
 

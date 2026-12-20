@@ -137,6 +137,9 @@
     if (data.local_version !== data.remote_version) {
       notes.push(`主程序：v${data.local_version} → v${data.remote_version}`);
     }
+    if (data.installer) {
+      notes.push(`安装脚本：${data.installer.local} → ${data.installer.remote}`);
+    }
     (data.changes || []).forEach((item) => {
       notes.push(`${item.name}：${item.local} → ${item.remote}`);
     });

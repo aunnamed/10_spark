@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
 import webcore
+import transfer
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.json"
@@ -205,7 +206,20 @@ def check_update() -> dict:
                 "remote": remote_ver,
             })
     removed = sorted(set(local_mods) - set(remote_mods))
-    has_update = remote_version != local_version or bool(changes) or bool(removed)
+    # 安装脚本独立计版本：只改 installer.py 时也要能提示更新
+    local_installer = config.get("installer") or {}
+    remote_installer = remote.get("installer") or {}
+    installer_change = None
+    remote_installer_version = str(remote_installer.get("version", ""))
+    if remote_installer_version:
+        local_installer_version = str(local_installer.get("version", ""))
+        if local_installer_version != remote_installer_version:
+            installer_change = {
+                "local": local_installer_version or "未安装",
+                "remote": remote_installer_version,
+            }
+    has_update = (remote_version != local_version or bool(changes)
+                  or bool(removed) or installer_change is not None)
     return {
         "ok": True,
         "enabled": True,
@@ -214,6 +228,7 @@ def check_update() -> dict:
         "remote_version": remote_version,
         "changes": changes,
         "removed": removed,
+        "installer": installer_change,
         "mode": mode,
         "remote_base_url": str(source),
     }
@@ -226,6 +241,11 @@ def _sync_manifest(config: dict) -> dict:
         safe = _safe_relative(rel)
         if safe:
             files.append(safe)
+    # 安装脚本单独登记，便于和运行平台文件分开维护版本
+    installer = config.get("installer") or {}
+    safe = _safe_relative(installer.get("file", ""))
+    if safe:
+        files.append(safe)
     for module in config.get("modules", []):
         for key in ("entry", "web", "page"):
             safe = _safe_relative(module.get(key, ""))
@@ -255,6 +275,9 @@ def apply_update() -> dict:
     merged = dict(remote)
     merged["server"] = config.get("server", merged.get("server"))
     merged["update"] = config.get("update", merged.get("update"))
+    # 共享目录属于本机环境设置，在线更新时同样保留本地值
+    if "transfer" in config:
+        merged["transfer"] = config["transfer"]
     payloads["config.json"] = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
 
     written = []
@@ -431,6 +454,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._handle_fs_complete()
             elif path == "/api/update/apply":
                 self._json(apply_update())
+            elif path == "/api/transfer/send":
+                self._handle_transfer("send")
+            elif path == "/api/transfer/pull":
+                self._handle_transfer("pull")
             elif path.startswith("/m/") and "/api/" in path:
                 self._handle_module_api(path)
             else:
@@ -482,6 +509,26 @@ class Handler(BaseHTTPRequestHandler):
         raw = str(payload.get("path", ""))
         kind = str(payload.get("kind", "dir")).lower()
         self._json({"ok": True, "items": fs_complete(raw, kind)})
+
+    def _handle_transfer(self, action: str) -> None:
+        """共享目录传输接口：只允许本机右键命令调用。
+
+        server.host 可能是 0.0.0.0，若不限制，局域网内任何人都能移动文件；
+        要求自定义请求头还能挡住浏览器跨站伪造（预检不会被响应）。
+        """
+        client = self.client_address[0] if self.client_address else ""
+        if client not in ("127.0.0.1", "::1"):
+            self._json({"ok": False, "error": "传输接口仅限本机调用。"}, 403)
+            return
+        if self.headers.get(transfer.TRANSFER_HEADER) != transfer.TRANSFER_HEADER_VALUE:
+            self._json({"ok": False, "error": "传输接口仅限本机右键菜单调用。"}, 403)
+            return
+        payload = self._read_json()
+        if action == "send":
+            result = transfer.send_files(payload.get("paths"))
+        else:
+            result = transfer.pull_to(payload.get("dest"))
+        self._json(result)
 
     def _handle_module_api(self, path: str) -> None:
         parts = path.strip("/").split("/")

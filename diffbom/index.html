@@ -52,12 +52,7 @@
     <div class="actions right" style="margin-top:0">
       <a class="btn" id="reportLink" href="#" target="_blank" rel="noopener" hidden>打开对比报告</a>
     </div>
-    <div class="table-wrap" id="diffWrap" hidden>
-      <table class="plain">
-        <thead><tr><th>工作表</th><th>单元格</th><th>类型</th><th>旧版内容</th><th>新版内容</th></tr></thead>
-        <tbody id="diffRows"></tbody>
-      </table>
-    </div>
+    <iframe class="report-frame" id="reportFrame" title="BOM 对比报告" hidden></iframe>
     <pre class="log" id="log" hidden></pre>
   </section>
 </main>
@@ -82,25 +77,10 @@
     $('saveLink').textContent = '';
     $('reportLink').hidden = true;
     $('reportLink').href = '#';
-    $('diffWrap').hidden = true;
-    $('diffRows').replaceChildren();
+    $('reportFrame').hidden = true;
+    $('reportFrame').removeAttribute('src');
     $('log').textContent = '';
     $('log').hidden = true;
-  }
-
-  function renderDifferences(items) {
-    const rows = $('diffRows');
-    rows.replaceChildren();
-    $('diffWrap').hidden = !items.length;
-    items.forEach((item) => {
-      const tr = document.createElement('tr');
-      [item.sheet, item.cell, item.kind, item.left, item.right].forEach((value) => {
-        const td = document.createElement('td');
-        td.textContent = value || '';
-        tr.appendChild(td);
-      });
-      rows.appendChild(tr);
-    });
   }
 
   async function choose(targetId, title) {
@@ -153,10 +133,11 @@
       });
       const summary = data.summary;
       $('resultsMeta').textContent = `共比较 ${summary.compared_cells} 个单元格 · 发现 ${summary.diff_cells} 处差异`;
-      renderDifferences(data.differences || []);
       if (data.report_url) {
         $('reportLink').href = data.report_url;
         $('reportLink').hidden = false;
+        $('reportFrame').src = data.report_url;
+        $('reportFrame').hidden = false;
       }
       openFolderToken = data.open_folder_token || '';
       if (openFolderToken && data.output_path) {
