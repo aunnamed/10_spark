@@ -2,7 +2,7 @@
   "_说明": "功能模块配置文件。增减功能模块请编辑 modules 数组：id 唯一；entry 为脚本、web 为 Web 接口、page 为页面，均相对本文件；version 为脚本版本号；enabled=false 可临时隐藏。修改后需重启 server.py 生效。server 与 update 两项属于本机设置，在线更新时会被保留。",
   "site_title": "图纸处理工具集",
   "site_subtitle": "PDF 与 BOM 批处理工具，全部在本机运行，文件不会上传到外部网络。",
-  "version": "1.21.1",
+  "version": "1.21.3",
   "core_files": [
     "server.py",
     "webcore.py",
@@ -98,7 +98,7 @@
       "id": "tolcal",
       "name": "尺寸链计算",
       "description": "读取 CSV 尺寸公差，计算极值法与 RSS 结果并生成 HTML 报告。",
-      "version": "1.1.0",
+      "version": "1.2.1",
       "enabled": true,
       "entry": "tolcal/tolcal.py",
       "web": "tolcal/web.py",

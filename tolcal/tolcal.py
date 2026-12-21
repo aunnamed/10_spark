@@ -1,4 +1,4 @@
-"""尺寸链计算：读取 CSV 尺寸公差，计算极值法与 RSS 结果，生成 HTML 报告。"""
+"""尺寸链计算：读取 CSV 尺寸公差，计算极值法与概率法结果，按需生成 HTML 报告。"""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import csv
 import html
 import json
 import math
+import os
 import sys
 from pathlib import Path
 from typing import Annotated, Optional
@@ -201,11 +202,6 @@ def unique_path(target: Path) -> Path:
         if not candidate.exists():
             return candidate
         index += 1
-
-
-def default_report_path(csv_path: Path) -> Path:
-    csv_path = Path(csv_path)
-    return csv_path.with_name(f"{csv_path.stem}_尺寸链报告.html")
 
 
 _REPORT_TEMPLATE = """<!DOCTYPE html>
@@ -558,28 +554,117 @@ def build_html(result: dict) -> str:
     )
 
 
-app = typer.Typer(add_completion=False, help="尺寸链计算：极值法与 RSS 正态分布。")
+def write_template(target: Path) -> Path:
+    """生成只有表头的空 CSV，供用户填写后作为输入。"""
+    target = Path(target).expanduser()
+    if target.suffix == "":
+        target = target.with_suffix(".csv")
+    elif target.suffix.lower() != ".csv":
+        raise ValueError(f"模板文件必须是 .csv：{target}")
+    if not target.parent.is_dir():
+        raise ValueError(f"保存目录不存在：{target.parent}")
+    target = unique_path(target)
+    with target.open("w", encoding="utf-8-sig", newline="") as handle:
+        csv.writer(handle).writerow(HEADERS)
+    return target
 
 
-@app.command()
-def run(
-    csv_file: Annotated[Path, typer.Argument(help="尺寸链 CSV，表头：名义值,上偏差,下偏差,传递系数")],
-    report: Annotated[
-        Optional[Path],
-        typer.Option("-o", "--report", help="HTML 报告输出路径"),
-    ] = None,
-) -> None:
+_SHIFT_VK = 0x10
+
+
+def _shift_pressed() -> bool:
+    """读取 Enter 按下瞬间的 Shift 状态；拿不到键盘信息时按未按下处理。"""
     try:
-        rows = load_csv(csv_file)
-        result = calculate(rows)
-        target = report.expanduser() if report else default_report_path(Path(csv_file).expanduser())
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target = unique_path(target)
-        target.write_text(build_html(result), encoding="utf-8")
-    except Exception as exc:
-        typer.echo(f"[error] {exc}", err=True)
-        raise typer.Exit(code=2)
+        import ctypes
 
+        return bool(ctypes.windll.user32.GetAsyncKeyState(_SHIFT_VK) & 0x8000)
+    except Exception:
+        return False
+
+
+def _read_line_keys(prompt: str) -> tuple[str, bool]:
+    """在 Windows 控制台逐字符读一行，返回 (内容, 是否 Shift+Enter)。"""
+    import msvcrt
+
+    typer.echo(prompt, nl=False)
+    chars: list[str] = []
+    while True:
+        ch = msvcrt.getwch()
+        if ch in ("\r", "\n"):
+            shifted = _shift_pressed()
+            typer.echo()
+            return "".join(chars), shifted
+        if ch == "\x08":
+            if chars:
+                chars.pop()
+                typer.echo("\b \b", nl=False)
+            continue
+        if ch == "\x1a":
+            typer.echo()
+            return "".join(chars), True
+        if ch in ("\x00", "\xe0"):
+            msvcrt.getwch()  # 功能键的第二个字节，丢弃
+            continue
+        chars.append(ch)
+        typer.echo(ch, nl=False)
+
+
+def _read_line_stream(prompt: str) -> tuple[str, bool]:
+    """非原生控制台（管道、mintty）退回逐行读取，空行或输入结束表示结束。"""
+    try:
+        line = input(prompt)
+    except EOFError:
+        typer.echo()
+        return "", True
+    return line, not line.strip()
+
+
+def parse_input_row(text: str, where: str) -> dict:
+    """把一行“名义值,上偏差,下偏差,传递系数”解析成尺寸数据。"""
+    values = [cell.strip() for cell in text.replace("，", ",").split(",")]
+    if len(values) != len(HEADERS):
+        raise ValueError(f"{where}：需要 4 列，用逗号分隔（名义值,上偏差,下偏差,传递系数）。")
+    item = {
+        "nominal": _number(values[0], "名义值", where),
+        "upper": _number(values[1], "上偏差", where),
+        "lower": _number(values[2], "下偏差", where),
+        "coef": _number(values[3], "传递系数", where),
+    }
+    _validate(item["nominal"], item["upper"], item["lower"], item["coef"], where)
+    return item
+
+
+def read_rows_from_terminal() -> list[dict]:
+    """无 CSV 输入时逐行采集尺寸：回车完成一行，Shift+Enter 完成全部输入。"""
+    native = (
+        os.name == "nt"
+        and sys.stdin is not None
+        and sys.stdin.isatty()
+        and "MSYSTEM" not in os.environ
+    )
+    reader = _read_line_keys if native else _read_line_stream
+    typer.echo(",".join(HEADERS))
+    typer.echo("每行一个尺寸，回车完成一行；Shift+Enter 结束输入。" if native else "每行一个尺寸，空行结束输入。")
+    rows: list[dict] = []
+    while True:
+        try:
+            text, done = reader(f"[{len(rows) + 1}] ")
+        except OSError as exc:
+            raise ValueError("当前终端不支持逐行输入，请在 Windows 终端中运行。") from exc
+        if text.strip():
+            try:
+                rows.append(parse_input_row(text, f"第 {len(rows) + 1} 行"))
+            except ValueError as exc:
+                typer.echo(f"[error] {exc}", err=True)
+        if done:
+            break
+    if not rows:
+        raise ValueError("没有输入尺寸数据。")
+    return rows
+
+
+def echo_result(result: dict) -> None:
+    """在命令行输出极值法与概率法结果。"""
     total = result["total"]
     typer.echo(f"尺寸数量：{result['count']}")
     typer.echo(
@@ -587,11 +672,54 @@ def run(
         f"平均 {_fmt(total['mean'])}，最大 {_fmt(total['max'])}，最小 {_fmt(total['min'])}"
     )
     typer.echo(
-        "RSS："
+        "概率法："
         f"均值 {_fmt(total['mean'])}，σ {_fmt(total['rss_sigma'])}，"
         f"±3σ [{_fmt(total['rss_min'])}, {_fmt(total['rss_max'])}]"
     )
-    typer.echo(f"报告：{target.resolve()}")
+
+
+app = typer.Typer(add_completion=False, help="尺寸链计算：极值法与概率法（RSS）。")
+
+
+@app.command()
+def run(
+    csv_file: Annotated[
+        Optional[Path],
+        typer.Argument(help="尺寸链 CSV，表头：名义值,上偏差,下偏差,传递系数；省略则从命令行输入"),
+    ] = None,
+    report: Annotated[
+        Optional[Path],
+        typer.Option("-o", "--report", help="HTML 报告输出路径；不指定则只输出计算结果"),
+    ] = None,
+    make_csv: Annotated[
+        Optional[Path],
+        typer.Option("-f", "--make-csv", help="生成带表头的空 CSV 模板并退出"),
+    ] = None,
+) -> None:
+    if make_csv is not None:
+        try:
+            template = write_template(make_csv)
+        except Exception as exc:
+            typer.echo(f"[error] {exc}", err=True)
+            raise typer.Exit(code=2)
+        typer.echo(f"已生成 CSV 模板：{template.resolve()}")
+        return
+
+    try:
+        rows = load_csv(csv_file) if csv_file is not None else read_rows_from_terminal()
+        result = calculate(rows)
+        target = None
+        if report is not None:
+            target = unique_path(report.expanduser())
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(build_html(result), encoding="utf-8")
+    except Exception as exc:
+        typer.echo(f"[error] {exc}", err=True)
+        raise typer.Exit(code=2)
+
+    echo_result(result)
+    if target is not None:
+        typer.echo(f"报告：{target.resolve()}")
 
 
 def main(argv=None) -> int:

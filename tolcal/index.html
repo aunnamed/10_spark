@@ -10,6 +10,9 @@
   position: sticky;
   top: 66px;
   z-index: 8;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh / 3);
   margin-top: 18px;
   padding: 16px 18px;
   background: var(--panel);
@@ -17,12 +20,15 @@
 .tol-stage-top {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 160px;
+  flex: 1;
+  min-height: 0;
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
 }
+.tol-chart-block { display: flex; flex-direction: column; min-height: 0; }
 .tol-chart-block h2, .tol-table-panel h2 { margin: 0 0 10px; font-size: 16px; }
-.tol-chart-box { position: relative; }
-#chart { display: block; width: 100%; height: 280px; }
+.tol-chart-box { position: relative; flex: 1; min-height: 0; }
+#chart { display: block; width: 100%; height: 100%; }
 .tol-tip {
   position: absolute;
   max-width: calc(100% - 16px);
@@ -43,6 +49,7 @@
 .tol-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 0 0 auto;
   gap: 12px;
   margin-top: 12px;
   padding-top: 12px;
@@ -95,8 +102,9 @@
 .tol-row-value { font-family: var(--mono); font-size: 13px; color: var(--muted); text-align: right; white-space: nowrap; }
 .tol-del { height: 32px; padding: 0 8px; font-size: 12.5px; }
 @media (max-width: 900px) {
-  .tol-stage { position: static; }
+  .tol-stage { position: static; height: auto; }
   .tol-stage-top { grid-template-columns: minmax(0, 1fr); }
+  .tol-chart-box { flex: none; height: 220px; }
   .tol-side { flex-direction: row; flex-wrap: wrap; }
   .tol-side .btn { width: auto; }
   .tol-stats { grid-template-columns: minmax(0, 1fr); }
