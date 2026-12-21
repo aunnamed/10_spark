@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>尺寸链计算 · 图纸处理工具集</title>
+<link rel="stylesheet" href="/assets/style.css">
+<style>
+.tol-stage {
+  position: sticky;
+  top: 66px;
+  z-index: 8;
+  margin-top: 18px;
+  padding: 16px 18px;
+  background: var(--panel);
+}
+.tol-stage-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px;
+  gap: 18px;
+  align-items: start;
+}
+.tol-chart-block h2, .tol-table-panel h2 { margin: 0 0 10px; font-size: 16px; }
+.tol-chart-box { position: relative; }
+#chart { display: block; width: 100%; height: 280px; }
+.tol-tip {
+  position: absolute;
+  max-width: calc(100% - 16px);
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #12233d;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+  box-shadow: 0 6px 18px rgb(18 35 61 / 25%);
+}
+.tol-side { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.tol-side .btn { width: 100%; }
+.tol-side .status { margin: 0; font-size: 12px; word-break: break-all; }
+.tol-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.tol-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.tol-stat span { color: var(--muted); font-size: 13px; }
+.tol-stat strong { font-family: var(--mono); font-size: 18px; }
+.tol-table-panel { margin-top: 18px; }
+.tol-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.tol-head-actions { display: flex; align-items: center; gap: 10px; }
+.tol-head-actions span { color: var(--muted); font-size: 13px; }
+.tol-plus {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+  border-radius: 8px;
+}
+.cell-input {
+  width: 100%;
+  min-width: 70px;
+  height: 34px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13.5px;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: none;
+}
+.cell-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(11 87 194 / 15%); }
+.tol-edit-table { min-width: 960px; }
+.tol-edit-table th { white-space: nowrap; }
+.tol-edit-table td { padding: 7px 6px; vertical-align: middle; }
+.tol-edit-table .tol-index { width: 40px; color: var(--muted); text-align: right; }
+.tol-type { white-space: nowrap; font-size: 12.5px; color: var(--muted); }
+.tol-type.add { color: var(--accent); }
+.tol-type.sub { color: var(--danger); }
+.tol-row-value { font-family: var(--mono); font-size: 13px; color: var(--muted); text-align: right; white-space: nowrap; }
+.tol-del { height: 32px; padding: 0 8px; font-size: 12.5px; }
+@media (max-width: 900px) {
+  .tol-stage { position: static; }
+  .tol-stage-top { grid-template-columns: minmax(0, 1fr); }
+  .tol-side { flex-direction: row; flex-wrap: wrap; }
+  .tol-side .btn { width: auto; }
+  .tol-stats { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">尺寸链计算<span class="version">tolcal</span></div>
+    <a class="back" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main>
+  <header><h1>尺寸链计算</h1></header>
+
+  <section class="panel tol-stage">
+    <div class="tol-stage-top">
+      <div class="tol-chart-block">
+        <h2>RSS 正态分布（±3σ）</h2>
+        <div class="tol-chart-box">
+          <canvas id="chart"></canvas>
+          <div class="tol-tip" id="tip" hidden></div>
+        </div>
+      </div>
+      <aside class="tol-side">
+        <button class="btn" id="calcBtn" type="button">计算</button>
+        <button class="btn secondary" id="saveBtn" type="button">保存报告</button>
+        <p class="status" id="status" hidden></p>
+        <p class="status" id="saveLocation" hidden>保存位置：<a id="saveLink" href="#">…</a></p>
+        <a class="btn secondary" id="reportLink" href="#" target="_blank" rel="noopener" hidden>打开报告</a>
+      </aside>
+    </div>
+    <div class="tol-stats">
+      <div class="tol-stat"><span>平均值</span><strong id="sumMean">—</strong></div>
+      <div class="tol-stat"><span>最大值</span><strong id="sumMax">—</strong></div>
+      <div class="tol-stat"><span>最小值</span><strong id="sumMin">—</strong></div>
+    </div>
+  </section>
+
+  <section class="panel tol-table-panel">
+    <div class="tol-head">
+      <h2>尺寸与传递系数</h2>
+      <div class="tol-head-actions">
+        <span id="countLabel">0 项</span>
+        <button class="btn secondary tol-plus" id="addBtn" type="button" title="添加尺寸">+</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="plain tol-edit-table">
+        <thead>
+          <tr>
+            <th>序号</th><th>名义值</th><th>上偏差</th><th>下偏差</th><th>传递系数</th><th>类型</th>
+            <th>平均值</th><th>最大值</th><th>最小值</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script src="/assets/complete.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const status = $('status');
+let openFolderToken = '';
+
+function formatValue(value) {
+  if (!Number.isFinite(value)) return '—';
+  return Number(value.toPrecision(6)).toString();
+}
+
+function createChart(canvas, tooltip) {
+  const ctx = canvas.getContext('2d');
+  let chart = null;
+  let hover = null;
+
+  function density(x) {
+    if (!chart || !(chart.sigma > 0)) return null;
+    const z = (x - chart.mean) / chart.sigma;
+    return Math.exp(-0.5 * z * z) / (chart.sigma * Math.sqrt(2 * Math.PI));
+  }
+
+  function draw() {
+    const width = canvas.clientWidth || 720;
+    const height = canvas.clientHeight || 300;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    if (!chart) {
+      ctx.fillStyle = '#5d6c85';
+      ctx.font = '13px "Microsoft YaHei", sans-serif';
+      ctx.fillText('计算后显示 RSS 正态分布曲线', 16, height / 2);
+      return;
+    }
+
+    const pad = { left: 54, right: 14, top: 18, bottom: 32 };
+    const plotW = Math.max(10, width - pad.left - pad.right);
+    const plotH = Math.max(10, height - pad.top - pad.bottom);
+    const x0 = chart.x_min;
+    const x1 = chart.x_max;
+    const span = x1 - x0 || 1;
+    const peak = chart.sigma > 0 ? 1 / (chart.sigma * Math.sqrt(2 * Math.PI)) : 1;
+    const X = (x) => (chart.sigma > 0 ? pad.left + ((x - x0) / span) * plotW : pad.left + plotW / 2);
+    const Y = (y) => pad.top + plotH - (Math.max(0, y) / peak) * plotH * 0.92;
+
+    ctx.strokeStyle = '#d9e0ea';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, pad.top);
+    ctx.lineTo(pad.left, pad.top + plotH);
+    ctx.lineTo(pad.left + plotW, pad.top + plotH);
+    ctx.stroke();
+
+    if (chart.sigma > 0) {
+      const low = chart.mean - 3 * chart.sigma;
+      const high = chart.mean + 3 * chart.sigma;
+      ctx.beginPath();
+      for (let i = 0; i <= 120; i++) {
+        const x = low + ((high - low) * i) / 120;
+        const px = X(x);
+        const py = Y(density(x));
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.lineTo(X(high), pad.top + plotH);
+      ctx.lineTo(X(low), pad.top + plotH);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(11, 87, 194, 0.10)';
+      ctx.fill();
+
+      ctx.beginPath();
+      for (let i = 0; i <= 240; i++) {
+        const x = x0 + (span * i) / 240;
+        const px = X(x);
+        const py = Y(density(x));
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = '#0b57c2';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = '#8aa4c8';
+      [low, high].forEach((x) => {
+        ctx.beginPath();
+        ctx.moveTo(X(x), pad.top);
+        ctx.lineTo(X(x), pad.top + plotH);
+        ctx.stroke();
+      });
+      ctx.restore();
+    } else {
+      const px = X(chart.mean);
+      ctx.strokeStyle = '#0b57c2';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px, pad.top);
+      ctx.lineTo(px, pad.top + plotH);
+      ctx.stroke();
+      ctx.fillStyle = '#5d6c85';
+      ctx.font = '12px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('公差为 0', pad.left + 8, pad.top + 16);
+    }
+
+    ctx.strokeStyle = '#d3322c';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(X(chart.mean), pad.top);
+    ctx.lineTo(X(chart.mean), pad.top + plotH);
+    ctx.stroke();
+
+    ctx.fillStyle = '#5d6c85';
+    ctx.font = '11px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    [[x0, pad.left], [chart.mean, X(chart.mean)], [x1, pad.left + plotW]].forEach(([value, px]) => {
+      const left = Math.min(pad.left + plotW, Math.max(pad.left, px));
+      ctx.fillText(formatValue(value), left, pad.top + plotH + 18);
+    });
+
+    if (hover !== null) {
+      const x = Math.min(x1, Math.max(x0, hover));
+      const px = X(x);
+      ctx.strokeStyle = 'rgba(18, 35, 61, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px, pad.top);
+      ctx.lineTo(px, pad.top + plotH);
+      ctx.stroke();
+      const d = density(x);
+      if (d !== null) {
+        const py = Y(d);
+        ctx.beginPath();
+        ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#0b57c2';
+        ctx.fill();
+      }
+    }
+  }
+
+  function showTip(event) {
+    if (!chart) return;
+    const rect = canvas.getBoundingClientRect();
+    const width = canvas.clientWidth || rect.width;
+    const height = canvas.clientHeight || rect.height;
+    const padLeft = 54;
+    const padRight = 14;
+    const plotW = Math.max(10, width - padLeft - padRight);
+    const ratio = (event.clientX - rect.left - padLeft) / plotW;
+    if (ratio < 0 || ratio > 1) { hideTip(); return; }
+    const x = chart.x_min + ratio * (chart.x_max - chart.x_min);
+    const d = density(x);
+    hover = x;
+    tooltip.hidden = false;
+    tooltip.textContent = '尺寸 ' + formatValue(x) + ' · 概率密度 ' + (d === null ? '—' : formatValue(d));
+    tooltip.style.left = Math.max(8, Math.min(width - 220, event.clientX - rect.left + 12)) + 'px';
+    tooltip.style.top = Math.max(6, Math.min(height - 34, event.clientY - rect.top - 32)) + 'px';
+    draw();
+  }
+
+  function hideTip() {
+    hover = null;
+    tooltip.hidden = true;
+    draw();
+  }
+
+  canvas.addEventListener('mousemove', showTip);
+  canvas.addEventListener('mouseleave', hideTip);
+  if (window.ResizeObserver) new ResizeObserver(draw).observe(canvas);
+  else window.addEventListener('resize', draw);
+
+  return {
+    set data(value) {
+      chart = value;
+      hideTip();
+      draw();
+    },
+    draw,
+  };
+}
+
+const chartView = createChart($('chart'), $('tip'));
+
+function showStatus(message, isError = false) {
+  status.textContent = message;
+  status.hidden = false;
+  status.classList.toggle('error', isError);
+  status.classList.toggle('ok', !isError);
+}
+
+function resetSave() {
+  openFolderToken = '';
+  $('saveLocation').hidden = true;
+  $('saveLink').textContent = '';
+  $('reportLink').hidden = true;
+  $('reportLink').href = '#';
+}
+
+function clearResults() {
+  $('rows').querySelectorAll('.tol-row-value').forEach((cell) => { cell.textContent = '—'; });
+  ['sumMean', 'sumMax', 'sumMin'].forEach((id) => { $(id).textContent = '—'; });
+  chartView.data = null;
+  resetSave();
+}
+
+function markStale() {
+  const row = this.closest('tr');
+  if (row) updateType(row);
+  clearResults();
+  showStatus('已修改，请重新计算。', false);
+}
+
+function updateType(row) {
+  const coef = Number(row.querySelector('[data-field="coef"]').value);
+  const cell = row.querySelector('.tol-type');
+  cell.textContent = coef > 0 ? '增环' : (coef < 0 ? '减环' : '—');
+  cell.classList.toggle('add', coef > 0);
+  cell.classList.toggle('sub', coef < 0);
+}
+
+function makeInput(field, value) {
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.step = 'any';
+  input.className = 'cell-input';
+  input.dataset.field = field;
+  input.value = value === undefined || value === null ? '' : String(value);
+  input.addEventListener('input', markStale);
+  return input;
+}
+
+function appendRow(row = {}) {
+  const tr = document.createElement('tr');
+  const indexCell = document.createElement('td');
+  indexCell.className = 'tol-index';
+  tr.appendChild(indexCell);
+
+  ['nominal', 'upper', 'lower', 'coef'].forEach((field) => {
+    const td = document.createElement('td');
+    td.appendChild(makeInput(field, row[field]));
+    tr.appendChild(td);
+  });
+
+  const typeCell = document.createElement('td');
+  typeCell.className = 'tol-type';
+  tr.appendChild(typeCell);
+
+  ['mean', 'max', 'min'].forEach((name) => {
+    const td = document.createElement('td');
+    td.className = 'tol-row-value tol-row-' + name;
+    td.textContent = '—';
+    tr.appendChild(td);
+  });
+
+  const actionCell = document.createElement('td');
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'btn ghost tol-del';
+  remove.textContent = '删除';
+  remove.addEventListener('click', () => {
+    tr.remove();
+    renumber();
+    clearResults();
+    showStatus('已删除尺寸，请重新计算。', false);
+  });
+  actionCell.appendChild(remove);
+  tr.appendChild(actionCell);
+
+  $('rows').appendChild(tr);
+  updateType(tr);
+  renumber();
+  return tr;
+}
+
+function renumber() {
+  const rows = Array.from($('rows').querySelectorAll('tr'));
+  rows.forEach((row, index) => {
+    row.querySelector('.tol-index').textContent = String(index + 1);
+  });
+  $('countLabel').textContent = rows.length + ' 项';
+}
+
+function readRows() {
+  return Array.from($('rows').querySelectorAll('tr')).map((row) => ({
+    nominal: row.querySelector('[data-field="nominal"]').value,
+    upper: row.querySelector('[data-field="upper"]').value,
+    lower: row.querySelector('[data-field="lower"]').value,
+    coef: row.querySelector('[data-field="coef"]').value,
+  }));
+}
+
+function renderResult(result) {
+  const total = result.total;
+  $('sumMean').textContent = formatValue(total.mean);
+  $('sumMax').textContent = formatValue(total.max);
+  $('sumMin').textContent = formatValue(total.min);
+
+  const rows = Array.from($('rows').querySelectorAll('tr'));
+  result.items.forEach((item, index) => {
+    const row = rows[index];
+    if (!row) return;
+    row.querySelector('.tol-row-mean').textContent = formatValue(item.mean);
+    row.querySelector('.tol-row-max').textContent = formatValue(item.max);
+    row.querySelector('.tol-row-min').textContent = formatValue(item.min);
+  });
+}
+
+async function calculate() {
+  const rows = readRows();
+  if (!rows.length) {
+    showStatus('请先添加尺寸。', true);
+    return;
+  }
+  showProgress();
+  try {
+    const data = await postJson('api/calc', { rows });
+    renderResult(data.result);
+    chartView.data = data.chart;
+    showStatus('计算完成：共 ' + data.result.count + ' 个尺寸。', false);
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    hideProgress();
+  }
+}
+
+async function saveReport() {
+  const rows = readRows();
+  if (!rows.length) {
+    showStatus('请先添加尺寸。', true);
+    return;
+  }
+  let dest = '';
+  try {
+    dest = await pickPath({
+      kind: 'save',
+      title: '保存尺寸链报告',
+      defaultextension: '.html',
+      filetypes: [['HTML 报告', '*.html'], ['所有文件', '*.*']],
+    });
+  } catch (error) {
+    showStatus(error.message, true);
+    return;
+  }
+  if (!dest) return;
+
+  showProgress();
+  try {
+    const data = await postJson('api/save', { rows, dest });
+    openFolderToken = data.open_folder_token || '';
+    $('reportLink').href = data.report_url;
+    $('reportLink').hidden = false;
+    if (openFolderToken) {
+      $('saveLink').textContent = data.output_path;
+      $('saveLink').title = '打开报告所在文件夹';
+      $('saveLocation').hidden = false;
+    }
+    showStatus('报告已保存：' + data.output_path, false);
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    hideProgress();
+  }
+}
+
+$('addBtn').addEventListener('click', () => {
+  const row = appendRow({ coef: 1 });
+  clearResults();
+  showStatus('已添加尺寸，请录入后计算。', false);
+  row.querySelector('[data-field="nominal"]').focus();
+});
+$('calcBtn').addEventListener('click', calculate);
+$('saveBtn').addEventListener('click', saveReport);
+$('saveLink').addEventListener('click', async (event) => {
+  event.preventDefault();
+  try {
+    await openFolder(openFolderToken);
+  } catch (error) {
+    showStatus(error.message, true);
+  }
+});
+
+appendRow({ coef: 1 });
+showStatus('录入尺寸后点击“计算”。', false);
+</script>
+</body>
+</html>
