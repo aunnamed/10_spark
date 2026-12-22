@@ -14,11 +14,6 @@
 </header>
 
 <main>
-  <header class="hero">
-    <h1 id="siteTitle">图纸处理工具集</h1>
-    <p class="hero-sub" id="siteSubtitle" hidden></p>
-  </header>
-
   <section class="banner" id="updateBanner" hidden>
     <div>
       <strong id="updateTitle">发现新版本</strong>
@@ -46,12 +41,6 @@
       }
       const title = data.site_title || '图纸处理工具集';
       document.title = title;
-      $('siteTitle').textContent = title;
-      const subtitle = $('siteSubtitle');
-      if (data.site_subtitle) {
-        subtitle.textContent = data.site_subtitle;
-        subtitle.hidden = false;
-      }
       $('siteVersion').textContent = data.version ? `v${data.version}` : '';
       renderModules(data.modules || []);
     } catch (error) {

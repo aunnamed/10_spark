@@ -6,27 +6,29 @@
 <title>尺寸链计算 · 图纸处理工具集</title>
 <link rel="stylesheet" href="/assets/style.css">
 <style>
-.tol-stage {
-  position: sticky;
-  top: 66px;
-  z-index: 8;
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; overflow: hidden; }
+.topbar { position: static; flex: 0 0 auto; }
+main {
   display: flex;
   flex-direction: column;
-  height: calc(100vh / 3);
-  margin-top: 18px;
-  padding: 16px 18px;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  padding: 16px 24px 20px;
+}
+.tol-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  height: 330px;
+  margin-top: 0;
+  padding: 12px 16px;
+  overflow: hidden;
   background: var(--panel);
 }
-.tol-stage-top {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 160px;
-  flex: 1;
-  min-height: 0;
-  gap: 18px;
-  align-items: stretch;
-}
-.tol-chart-block { display: flex; flex-direction: column; min-height: 0; }
-.tol-chart-block h2, .tol-table-panel h2 { margin: 0 0 10px; font-size: 16px; }
+.tol-chart-block { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.tol-chart-block h2, .tol-table-panel h2 { margin: 0 0 8px; font-size: 15px; flex: 0 0 auto; }
 .tol-chart-box { position: relative; flex: 1; min-height: 0; }
 #chart { display: block; width: 100%; height: 100%; }
 .tol-tip {
@@ -43,44 +45,89 @@
   z-index: 5;
   box-shadow: 0 6px 18px rgb(18 35 61 / 25%);
 }
-.tol-side { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
-.tol-side .btn { width: 100%; }
-.tol-side .status { margin: 0; font-size: 12px; word-break: break-all; }
 .tol-stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
   flex: 0 0 auto;
-  gap: 12px;
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--border);
 }
-.tol-stat {
+.tol-stat, .tol-limit {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 12px;
+  gap: 6px;
+  min-height: 34px;
+  padding: 3px 8px;
   background: var(--soft);
   border-radius: 8px;
 }
-.tol-stat span { color: var(--muted); font-size: 13px; }
-.tol-stat strong { font-family: var(--mono); font-size: 18px; }
-.tol-table-panel { margin-top: 18px; }
-.tol-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.tol-head-actions { display: flex; align-items: center; gap: 10px; }
-.tol-head-actions span { color: var(--muted); font-size: 13px; }
-.tol-plus {
+.tol-stat span, .tol-limit span { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.tol-stat strong { font-family: var(--mono); font-size: 15px; }
+.limit-input {
+  width: 72px;
+  height: 26px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12.5px;
+  color: inherit;
+  text-align: right;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: none;
+}
+.limit-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(11 87 194 / 15%); }
+.tol-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  margin-top: 8px;
+}
+.tol-feedback {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tol-feedback .status { margin: 0; font-size: 12px; word-break: break-all; }
+.tol-report-link { color: var(--accent); font-size: 12.5px; }
+.tol-actions .btn { height: 32px; padding: 0 18px; flex: 0 0 auto; }
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 32px;
   height: 32px;
   padding: 0;
-  font-size: 20px;
-  line-height: 1;
+  color: #fff;
+  background: var(--accent);
+  border: 0;
   border-radius: 8px;
+  cursor: pointer;
 }
+.icon-btn:disabled { background: #c8d1de; cursor: not-allowed; }
+.icon-btn svg { display: block; }
+.tol-table-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 12px;
+  padding: 14px 18px;
+  overflow: hidden;
+}
+.tol-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 0 0 auto; margin-bottom: 8px; }
+.tol-head span { color: var(--muted); font-size: 13px; }
+.table-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .cell-input {
   width: 100%;
-  min-width: 70px;
+  min-width: 58px;
   height: 34px;
   padding: 0 8px;
   font: inherit;
@@ -92,22 +139,44 @@
   outline: none;
 }
 .cell-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(11 87 194 / 15%); }
-.tol-edit-table { min-width: 960px; }
-.tol-edit-table th { white-space: nowrap; }
-.tol-edit-table td { padding: 7px 6px; vertical-align: middle; }
+.tol-name { min-width: 90px; }
+.tol-edit-table { min-width: 820px; }
+.tol-edit-table th { position: sticky; top: 0; z-index: 2; background: var(--panel); white-space: nowrap; }
+.tol-edit-table td { padding: 7px 4px; vertical-align: middle; }
 .tol-edit-table .tol-index { width: 40px; color: var(--muted); text-align: right; }
-.tol-type { white-space: nowrap; font-size: 12.5px; color: var(--muted); }
-.tol-type.add { color: var(--accent); }
-.tol-type.sub { color: var(--danger); }
 .tol-row-value { font-family: var(--mono); font-size: 13px; color: var(--muted); text-align: right; white-space: nowrap; }
-.tol-del { height: 32px; padding: 0 8px; font-size: 12.5px; }
+.row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  background: #8a97a8;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.row-icon-add { background: var(--accent); }
+.row-icon-sub { background: var(--danger); }
+.tol-toggle-cell, .tol-del-cell { text-align: center; }
+.tol-add-row td { border-bottom: 0; padding-top: 4px; padding-bottom: 0; }
+.tol-add-cell { text-align: center; }
 @media (max-width: 900px) {
-  .tol-stage { position: static; height: auto; }
-  .tol-stage-top { grid-template-columns: minmax(0, 1fr); }
+  html, body { height: auto; overflow: auto; display: block; }
+  .topbar { position: sticky; }
+  main { display: block; padding: 18px 16px 28px; }
+  .tol-stage { height: auto; }
   .tol-chart-box { flex: none; height: 220px; }
-  .tol-side { flex-direction: row; flex-wrap: wrap; }
-  .tol-side .btn { width: auto; }
-  .tol-stats { grid-template-columns: minmax(0, 1fr); }
+  .tol-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tol-actions { flex-wrap: wrap; }
+  .tol-feedback { flex-basis: 100%; }
+  .tol-table-panel { display: block; overflow: visible; }
+  .table-wrap { max-height: 60vh; }
 }
 </style>
 </head>
@@ -120,49 +189,61 @@
 </header>
 
 <main>
-  <header><h1>尺寸链计算</h1></header>
-
   <section class="panel tol-stage">
-    <div class="tol-stage-top">
-      <div class="tol-chart-block">
-        <h2>RSS 正态分布（±3σ）</h2>
-        <div class="tol-chart-box">
-          <canvas id="chart"></canvas>
-          <div class="tol-tip" id="tip" hidden></div>
-        </div>
+    <div class="tol-chart-block">
+      <h2>RSS 正态分布（±3σ）</h2>
+      <div class="tol-chart-box">
+        <canvas id="chart"></canvas>
+        <div class="tol-tip" id="tip" hidden></div>
       </div>
-      <aside class="tol-side">
-        <button class="btn" id="calcBtn" type="button">计算</button>
-        <button class="btn secondary" id="saveBtn" type="button">保存报告</button>
-        <p class="status" id="status" hidden></p>
-        <p class="status" id="saveLocation" hidden>保存位置：<a id="saveLink" href="#">…</a></p>
-        <a class="btn secondary" id="reportLink" href="#" target="_blank" rel="noopener" hidden>打开报告</a>
-      </aside>
     </div>
+
     <div class="tol-stats">
       <div class="tol-stat"><span>平均值</span><strong id="sumMean">—</strong></div>
       <div class="tol-stat"><span>最大值</span><strong id="sumMax">—</strong></div>
       <div class="tol-stat"><span>最小值</span><strong id="sumMin">—</strong></div>
+      <label class="tol-limit"><span>允许最大值</span><input class="limit-input" id="limitMax" type="number" step="any"></label>
+      <label class="tol-limit"><span>允许最小值</span><input class="limit-input" id="limitMin" type="number" step="any"></label>
+    </div>
+
+    <div class="tol-actions">
+      <div class="tol-feedback">
+        <p class="status" id="status" hidden></p>
+        <p class="status" id="saveLocation" hidden>保存位置：<a id="saveLink" href="#">…</a></p>
+        <a class="tol-report-link" id="reportLink" href="#" target="_blank" rel="noopener" hidden>打开报告</a>
+      </div>
+      <button class="btn" id="calcBtn" type="button">计算</button>
+      <button class="icon-btn" id="saveBtn" type="button" title="保存报告" aria-label="保存报告" disabled>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 3h11l4 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/>
+          <path d="M8 3v6h7V3"/>
+          <rect x="7" y="13" width="10" height="6" rx="1"/>
+        </svg>
+      </button>
     </div>
   </section>
 
   <section class="panel tol-table-panel">
     <div class="tol-head">
       <h2>尺寸与传递系数</h2>
-      <div class="tol-head-actions">
-        <span id="countLabel">0 项</span>
-        <button class="btn secondary tol-plus" id="addBtn" type="button" title="添加尺寸">+</button>
-      </div>
+      <span id="countLabel">0 项</span>
     </div>
     <div class="table-wrap">
       <table class="plain tol-edit-table">
         <thead>
           <tr>
-            <th>序号</th><th>名义值</th><th>上偏差</th><th>下偏差</th><th>传递系数</th><th>类型</th>
+            <th>序号</th><th>名称</th><th>名义值</th><th>上偏差</th><th>下偏差</th><th>传递系数</th><th>类型</th>
             <th>平均值</th><th>最大值</th><th>最小值</th><th></th>
           </tr>
         </thead>
-        <tbody id="rows"></tbody>
+        <tbody id="rows">
+          <tr class="tol-add-row" id="addRow">
+            <td colspan="10"></td>
+            <td class="tol-add-cell">
+              <button class="row-icon row-icon-add" id="addBtn" type="button" title="添加尺寸">+</button>
+            </td>
+          </tr>
+        </tbody>
       </table>
     </div>
   </section>
@@ -179,15 +260,44 @@ function formatValue(value) {
   return Number(value.toPrecision(6)).toString();
 }
 
+function formatChart(value) {
+  return Number.isFinite(value) ? value.toFixed(3) : '—';
+}
+
 function createChart(canvas, tooltip) {
   const ctx = canvas.getContext('2d');
   let chart = null;
   let hover = null;
+  let limits = { min: null, max: null };
+
+  function hasLimits() {
+    return Number.isFinite(limits.min) && Number.isFinite(limits.max) && limits.max > limits.min;
+  }
+
+  function viewRange() {
+    let x0 = chart.x_min;
+    let x1 = chart.x_max;
+    const base = x1 - x0 || 1;
+    if (chart.sigma > 0 && hasLimits()) {
+      x0 = Math.min(x0, limits.min - base * 0.05);
+      x1 = Math.max(x1, limits.max + base * 0.05);
+    }
+    return { x0, x1 };
+  }
 
   function density(x) {
     if (!chart || !(chart.sigma > 0)) return null;
     const z = (x - chart.mean) / chart.sigma;
     return Math.exp(-0.5 * z * z) / (chart.sigma * Math.sqrt(2 * Math.PI));
+  }
+
+  function normalCdf(x) {
+    if (!(chart.sigma > 0)) return 0;
+    const z = (x - chart.mean) / chart.sigma;
+    const t = 1 / (1 + 0.2316419 * Math.abs(z));
+    const d = 0.3989423 * Math.exp(-0.5 * z * z);
+    const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+    return z > 0 ? 1 - p : p;
   }
 
   function draw() {
@@ -210,8 +320,9 @@ function createChart(canvas, tooltip) {
     const pad = { left: 54, right: 14, top: 18, bottom: 32 };
     const plotW = Math.max(10, width - pad.left - pad.right);
     const plotH = Math.max(10, height - pad.top - pad.bottom);
-    const x0 = chart.x_min;
-    const x1 = chart.x_max;
+    const range = viewRange();
+    const x0 = range.x0;
+    const x1 = range.x1;
     const span = x1 - x0 || 1;
     const peak = chart.sigma > 0 ? 1 / (chart.sigma * Math.sqrt(2 * Math.PI)) : 1;
     const X = (x) => (chart.sigma > 0 ? pad.left + ((x - x0) / span) * plotW : pad.left + plotW / 2);
@@ -241,6 +352,25 @@ function createChart(canvas, tooltip) {
       ctx.fillStyle = 'rgba(11, 87, 194, 0.10)';
       ctx.fill();
 
+      if (hasLimits()) {
+        const left = Math.max(limits.min, x0);
+        const right = Math.min(limits.max, x1);
+        if (right > left) {
+          ctx.beginPath();
+          for (let i = 0; i <= 100; i++) {
+            const x = left + ((right - left) * i) / 100;
+            const px = X(x);
+            const py = Y(density(x));
+            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.lineTo(X(right), pad.top + plotH);
+          ctx.lineTo(X(left), pad.top + plotH);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(31, 157, 85, 0.20)';
+          ctx.fill();
+        }
+      }
+
       ctx.beginPath();
       for (let i = 0; i <= 240; i++) {
         const x = x0 + (span * i) / 240;
@@ -253,15 +383,43 @@ function createChart(canvas, tooltip) {
       ctx.stroke();
 
       ctx.save();
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = '#8aa4c8';
-      [low, high].forEach((x) => {
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = '#b9c7da';
+      ctx.lineWidth = 1;
+      for (let k = -3; k <= 3; k++) {
+        if (k === 0) continue;
+        const x = chart.mean + k * chart.sigma;
         ctx.beginPath();
         ctx.moveTo(X(x), pad.top);
         ctx.lineTo(X(x), pad.top + plotH);
         ctx.stroke();
-      });
+      }
       ctx.restore();
+
+      if (hasLimits()) {
+        ctx.save();
+        ctx.strokeStyle = '#1f9d55';
+        ctx.lineWidth = 1.5;
+        [limits.min, limits.max].forEach((x) => {
+          ctx.beginPath();
+          ctx.moveTo(X(x), pad.top);
+          ctx.lineTo(X(x), pad.top + plotH);
+          ctx.stroke();
+        });
+        ctx.restore();
+
+        const probability = Math.max(0, Math.min(1, normalCdf(limits.max) - normalCdf(limits.min)));
+        const label = '概率 ' + (probability * 100).toFixed(3) + '%';
+        const cx = X((limits.min + limits.max) / 2);
+        const cy = pad.top + plotH - 14;
+        ctx.font = '12px "Microsoft YaHei", sans-serif';
+        ctx.textAlign = 'center';
+        const textWidth = ctx.measureText(label).width;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.86)';
+        ctx.fillRect(cx - textWidth / 2 - 5, cy - 12, textWidth + 10, 18);
+        ctx.fillStyle = '#157a43';
+        ctx.fillText(label, cx, cy);
+      }
     } else {
       const px = X(chart.mean);
       ctx.strokeStyle = '#0b57c2';
@@ -284,12 +442,20 @@ function createChart(canvas, tooltip) {
     ctx.stroke();
 
     ctx.fillStyle = '#5d6c85';
-    ctx.font = '11px "Microsoft YaHei", sans-serif';
+    ctx.font = '10.5px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
-    [[x0, pad.left], [chart.mean, X(chart.mean)], [x1, pad.left + plotW]].forEach(([value, px]) => {
-      const left = Math.min(pad.left + plotW, Math.max(pad.left, px));
-      ctx.fillText(formatValue(value), left, pad.top + plotH + 18);
-    });
+    if (chart.sigma > 0) {
+      for (let k = -3; k <= 3; k++) {
+        const value = chart.mean + k * chart.sigma;
+        const px = pad.left + ((value - x0) / span) * plotW;
+        if (px < pad.left - 1 || px > pad.left + plotW + 1) continue;
+        const name = k === -1 ? '-σ' : k === 1 ? '+σ' : k + 'σ';
+        const label = k === 0 ? 'μ=' + formatChart(value) : formatChart(value) + '(' + name + ')';
+        ctx.fillText(label, Math.min(pad.left + plotW, Math.max(pad.left, px)), pad.top + plotH + 18);
+      }
+    } else {
+      ctx.fillText('μ=' + formatChart(chart.mean), X(chart.mean), pad.top + plotH + 18);
+    }
 
     if (hover !== null) {
       const x = Math.min(x1, Math.max(x0, hover));
@@ -319,13 +485,14 @@ function createChart(canvas, tooltip) {
     const padLeft = 54;
     const padRight = 14;
     const plotW = Math.max(10, width - padLeft - padRight);
+    const range = viewRange();
     const ratio = (event.clientX - rect.left - padLeft) / plotW;
     if (ratio < 0 || ratio > 1) { hideTip(); return; }
-    const x = chart.x_min + ratio * (chart.x_max - chart.x_min);
+    const x = range.x0 + ratio * (range.x1 - range.x0);
     const d = density(x);
     hover = x;
     tooltip.hidden = false;
-    tooltip.textContent = '尺寸 ' + formatValue(x) + ' · 概率密度 ' + (d === null ? '—' : formatValue(d));
+    tooltip.textContent = '尺寸 ' + formatChart(x) + ' · 概率密度 ' + (d === null ? '—' : formatChart(d));
     tooltip.style.left = Math.max(8, Math.min(width - 220, event.clientX - rect.left + 12)) + 'px';
     tooltip.style.top = Math.max(6, Math.min(height - 34, event.clientY - rect.top - 32)) + 'px';
     draw();
@@ -346,6 +513,10 @@ function createChart(canvas, tooltip) {
     set data(value) {
       chart = value;
       hideTip();
+      draw();
+    },
+    setLimits(value) {
+      limits = value;
       draw();
     },
     draw,
@@ -373,6 +544,7 @@ function clearResults() {
   $('rows').querySelectorAll('.tol-row-value').forEach((cell) => { cell.textContent = '—'; });
   ['sumMean', 'sumMax', 'sumMin'].forEach((id) => { $(id).textContent = '—'; });
   chartView.data = null;
+  $('saveBtn').disabled = true;
   resetSave();
 }
 
@@ -385,17 +557,21 @@ function markStale() {
 
 function updateType(row) {
   const coef = Number(row.querySelector('[data-field="coef"]').value);
-  const cell = row.querySelector('.tol-type');
-  cell.textContent = coef > 0 ? '增环' : (coef < 0 ? '减环' : '—');
-  cell.classList.toggle('add', coef > 0);
-  cell.classList.toggle('sub', coef < 0);
+  const toggle = row.querySelector('.tol-toggle');
+  if (!toggle) return;
+  const isAdd = coef > 0;
+  const isSub = coef < 0;
+  toggle.textContent = isAdd ? 'P' : (isSub ? 'N' : '?');
+  toggle.classList.toggle('row-icon-add', isAdd);
+  toggle.classList.toggle('row-icon-sub', isSub);
+  toggle.title = isAdd ? '增环（P），点击切换为减环' : (isSub ? '减环（N），点击切换为增环' : '传递系数不能为 0');
 }
 
-function makeInput(field, value) {
+function makeInput(field, value, kind = 'number', extraClass = '') {
   const input = document.createElement('input');
-  input.type = 'number';
-  input.step = 'any';
-  input.className = 'cell-input';
+  input.type = kind;
+  if (kind === 'number') input.step = 'any';
+  input.className = 'cell-input' + (extraClass ? ' ' + extraClass : '');
   input.dataset.field = field;
   input.value = value === undefined || value === null ? '' : String(value);
   input.addEventListener('input', markStale);
@@ -404,9 +580,15 @@ function makeInput(field, value) {
 
 function appendRow(row = {}) {
   const tr = document.createElement('tr');
+  tr.className = 'tol-data-row';
+
   const indexCell = document.createElement('td');
   indexCell.className = 'tol-index';
   tr.appendChild(indexCell);
+
+  const nameCell = document.createElement('td');
+  nameCell.appendChild(makeInput('name', row.name, 'text', 'tol-name'));
+  tr.appendChild(nameCell);
 
   ['nominal', 'upper', 'lower', 'coef'].forEach((field) => {
     const td = document.createElement('td');
@@ -415,7 +597,20 @@ function appendRow(row = {}) {
   });
 
   const typeCell = document.createElement('td');
-  typeCell.className = 'tol-type';
+  typeCell.className = 'tol-toggle-cell';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'row-icon tol-toggle';
+  toggle.addEventListener('click', () => {
+    const input = tr.querySelector('[data-field="coef"]');
+    let value = Number(input.value);
+    if (!Number.isFinite(value) || value === 0) value = 1;
+    input.value = String(-value);
+    updateType(tr);
+    clearResults();
+    showStatus('已切换增环/减环，请重新计算。', false);
+  });
+  typeCell.appendChild(toggle);
   tr.appendChild(typeCell);
 
   ['mean', 'max', 'min'].forEach((name) => {
@@ -426,10 +621,12 @@ function appendRow(row = {}) {
   });
 
   const actionCell = document.createElement('td');
+  actionCell.className = 'tol-del-cell';
   const remove = document.createElement('button');
   remove.type = 'button';
-  remove.className = 'btn ghost tol-del';
-  remove.textContent = '删除';
+  remove.className = 'row-icon row-icon-sub';
+  remove.textContent = '−';
+  remove.title = '删除尺寸';
   remove.addEventListener('click', () => {
     tr.remove();
     renumber();
@@ -439,14 +636,37 @@ function appendRow(row = {}) {
   actionCell.appendChild(remove);
   tr.appendChild(actionCell);
 
-  $('rows').appendChild(tr);
+  $('rows').insertBefore(tr, $('addRow'));
   updateType(tr);
   renumber();
   return tr;
 }
 
+function isBlankRow(row) {
+  return ['name', 'nominal', 'upper', 'lower'].every((field) => {
+    const input = row.querySelector('[data-field="' + field + '"]');
+    return !input || input.value.trim() === '';
+  });
+}
+
+function pruneEmptyRows(keepOne = false) {
+  const rows = Array.from($('rows').querySelectorAll('tr.tol-data-row'));
+  let removed = false;
+  rows.forEach((row) => {
+    if (isBlankRow(row) && (!keepOne || rows.length > 1)) {
+      row.remove();
+      removed = true;
+    }
+  });
+  if (removed) {
+    renumber();
+    clearResults();
+  }
+  return removed;
+}
+
 function renumber() {
-  const rows = Array.from($('rows').querySelectorAll('tr'));
+  const rows = Array.from($('rows').querySelectorAll('tr.tol-data-row'));
   rows.forEach((row, index) => {
     row.querySelector('.tol-index').textContent = String(index + 1);
   });
@@ -454,7 +674,8 @@ function renumber() {
 }
 
 function readRows() {
-  return Array.from($('rows').querySelectorAll('tr')).map((row) => ({
+  return Array.from($('rows').querySelectorAll('tr.tol-data-row')).map((row) => ({
+    name: row.querySelector('[data-field="name"]').value,
     nominal: row.querySelector('[data-field="nominal"]').value,
     upper: row.querySelector('[data-field="upper"]').value,
     lower: row.querySelector('[data-field="lower"]').value,
@@ -468,7 +689,7 @@ function renderResult(result) {
   $('sumMax').textContent = formatValue(total.max);
   $('sumMin').textContent = formatValue(total.min);
 
-  const rows = Array.from($('rows').querySelectorAll('tr'));
+  const rows = Array.from($('rows').querySelectorAll('tr.tol-data-row'));
   result.items.forEach((item, index) => {
     const row = rows[index];
     if (!row) return;
@@ -476,9 +697,11 @@ function renderResult(result) {
     row.querySelector('.tol-row-max').textContent = formatValue(item.max);
     row.querySelector('.tol-row-min').textContent = formatValue(item.min);
   });
+
 }
 
 async function calculate() {
+  pruneEmptyRows(false);
   const rows = readRows();
   if (!rows.length) {
     showStatus('请先添加尺寸。', true);
@@ -489,6 +712,7 @@ async function calculate() {
     const data = await postJson('api/calc', { rows });
     renderResult(data.result);
     chartView.data = data.chart;
+    $('saveBtn').disabled = false;
     showStatus('计算完成：共 ' + data.result.count + ' 个尺寸。', false);
   } catch (error) {
     showStatus(error.message, true);
@@ -498,11 +722,8 @@ async function calculate() {
 }
 
 async function saveReport() {
+  if ($('saveBtn').disabled) return;
   const rows = readRows();
-  if (!rows.length) {
-    showStatus('请先添加尺寸。', true);
-    return;
-  }
   let dest = '';
   try {
     dest = await pickPath({
@@ -536,14 +757,31 @@ async function saveReport() {
   }
 }
 
+function updateLimits() {
+  const rawMax = $('limitMax').value.trim();
+  const rawMin = $('limitMin').value.trim();
+  const max = rawMax === '' ? null : Number(rawMax);
+  const min = rawMin === '' ? null : Number(rawMin);
+  const maxOk = max !== null && Number.isFinite(max);
+  const minOk = min !== null && Number.isFinite(min);
+  if (maxOk && minOk && max <= min) {
+    showStatus('允许最大值必须大于允许最小值。', true);
+    chartView.setLimits({ min: null, max: null });
+    return;
+  }
+  chartView.setLimits({ min: minOk ? min : null, max: maxOk ? max : null });
+}
+
 $('addBtn').addEventListener('click', () => {
   const row = appendRow({ coef: 1 });
   clearResults();
   showStatus('已添加尺寸，请录入后计算。', false);
-  row.querySelector('[data-field="nominal"]').focus();
+  row.querySelector('[data-field="name"]').focus();
 });
 $('calcBtn').addEventListener('click', calculate);
 $('saveBtn').addEventListener('click', saveReport);
+$('limitMax').addEventListener('input', updateLimits);
+$('limitMin').addEventListener('input', updateLimits);
 $('saveLink').addEventListener('click', async (event) => {
   event.preventDefault();
   try {

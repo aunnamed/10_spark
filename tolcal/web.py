@@ -29,15 +29,15 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
 
     if action == "save":
         result = core.calculate(payload.get("rows"))
-        target = _report_path(payload)
-        target.write_text(core.build_html(result), encoding="utf-8")
+        target_path = _report_path(payload)
+        target_path.write_text(core.build_html(result), encoding="utf-8")
         return {
             "ok": True,
             "result": result,
             "chart": core.chart_data(result),
-            "output_path": str(target),
-            "report_url": webcore.register_file(target),
-            "open_folder_token": webcore.register_folder(target.parent),
+            "output_path": str(target_path),
+            "report_url": webcore.register_file(target_path),
+            "open_folder_token": webcore.register_folder(target_path.parent),
         }
 
     raise ValueError(f"未知操作：{action}")

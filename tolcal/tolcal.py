@@ -40,7 +40,7 @@ def _validate(nominal: float, upper: float, lower: float, coef: float, where: st
 def _normalise_one(item: dict, where: str) -> dict:
     if not isinstance(item, dict):
         raise ValueError(f"{where}：尺寸数据格式不正确。")
-    values = {}
+    values = {"name": str(item.get("name") or "").strip()}
     for key, label in (
         ("nominal", "名义值"),
         ("upper", "上偏差"),
@@ -115,6 +115,29 @@ def load_csv(path: Path) -> list[dict]:
     return result
 
 
+def _contribution(dim: dict, index) -> dict:
+    """计算单个尺寸对封闭环的极值贡献。"""
+    nominal = dim["nominal"]
+    upper = dim["upper"]
+    lower = dim["lower"]
+    coef = dim["coef"]
+    mid = (upper + lower) / 2
+    edge_a = coef * (nominal + lower)
+    edge_b = coef * (nominal + upper)
+    return {
+        "index": index,
+        "name": dim["name"],
+        "nominal": nominal,
+        "upper": upper,
+        "lower": lower,
+        "coef": coef,
+        "type": "增环" if coef > 0 else "减环",
+        "mean": coef * (nominal + mid),
+        "min": min(edge_a, edge_b),
+        "max": max(edge_a, edge_b),
+    }
+
+
 def calculate(rows) -> dict:
     """计算极值法平均/最大/最小与 RSS 均值、σ、±3σ 上下限。"""
     dimensions = normalise_rows(rows)
@@ -124,32 +147,12 @@ def calculate(rows) -> dict:
     maximum = 0.0
     variance = 0.0
     for index, dim in enumerate(dimensions, start=1):
-        nominal = dim["nominal"]
-        upper = dim["upper"]
-        lower = dim["lower"]
-        coef = dim["coef"]
-        mid = (upper + lower) / 2
-        half = (upper - lower) / 2
-        edge_a = coef * (nominal + lower)
-        edge_b = coef * (nominal + upper)
-        min_i = min(edge_a, edge_b)
-        max_i = max(edge_a, edge_b)
-        mean_i = coef * (nominal + mid)
-        mean += mean_i
-        minimum += min_i
-        maximum += max_i
-        variance += (coef * half / 3) ** 2
-        items.append({
-            "index": index,
-            "nominal": nominal,
-            "upper": upper,
-            "lower": lower,
-            "coef": coef,
-            "type": "增环" if coef > 0 else "减环",
-            "mean": mean_i,
-            "min": min_i,
-            "max": max_i,
-        })
+        item = _contribution(dim, index)
+        items.append(item)
+        mean += item["mean"]
+        minimum += item["min"]
+        maximum += item["max"]
+        variance += (dim["coef"] * (dim["upper"] - dim["lower"]) / 6) ** 2
 
     sigma = math.sqrt(variance)
     return {
@@ -292,7 +295,7 @@ canvas { display: block; width: 100%; height: clamp(180px, 30vh, 300px); }
 .body h2 { margin: 0 0 12px; font-size: 15px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: right; }
-th:first-child, td:first-child, th:nth-child(6), td:nth-child(6) { text-align: left; }
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2), th:nth-child(7), td:nth-child(7) { text-align: left; }
 th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 tbody tr:last-child td { border-bottom: 0; }
 .type-add { color: var(--accent); }
@@ -325,7 +328,7 @@ tbody tr:last-child td { border-bottom: 0; }
     <h2>尺寸与传递系数</h2>
     <table>
       <thead>
-        <tr><th>序号</th><th>名义值</th><th>上偏差</th><th>下偏差</th><th>传递系数</th><th>类型</th><th>平均值</th><th>最大值</th><th>最小值</th></tr>
+        <tr><th>序号</th><th>名称</th><th>名义值</th><th>上偏差</th><th>下偏差</th><th>传递系数</th><th>类型</th><th>平均值</th><th>最大值</th><th>最小值</th></tr>
       </thead>
       <tbody>__ROWS__</tbody>
     </table>
@@ -522,7 +525,7 @@ function createChart(canvas, tooltip) {
 
 
 def build_html(result: dict) -> str:
-    """生成单文件 HTML 报告：顶部固定曲线与极值摘要，下方左右分栏。"""
+    """生成单文件 HTML 报告：顶部固定曲线与极值摘要，下方为尺寸表。"""
     total = result["total"]
     items = result["items"]
     rows = []
@@ -531,6 +534,7 @@ def build_html(result: dict) -> str:
         rows.append(
             "<tr>"
             f"<td>{item['index']}</td>"
+            f"<td>{html.escape(item['name'])}</td>"
             f"<td>{_fmt(item['nominal'])}</td>"
             f"<td>{_fmt(item['upper'])}</td>"
             f"<td>{_fmt(item['lower'])}</td>"
