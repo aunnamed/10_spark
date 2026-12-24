@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOM 清理 · 图纸处理工具集</title>
+<link rel="stylesheet" href="/assets/style.css">
+<style>
+.cb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.topbar-links { display: flex; align-items: center; gap: 16px; }
+.help {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.help:hover { text-decoration: underline; }
+.cb-head h2 { margin: 0; font-size: 15px; }
+.cb-head span { color: var(--muted); font-size: 13px; }
+.cb-table { min-width: 660px; }
+.cb-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--panel);
+  white-space: nowrap;
+  cursor: default;
+}
+.cb-table td { padding: 7px 6px; vertical-align: middle; }
+.cell-input {
+  width: 100%;
+  min-width: 64px;
+  height: 34px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13.5px;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: none;
+}
+.cell-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(11 87 194 / 15%); }
+.cb-col { width: 96px; }
+.cb-col .cell-input { text-align: center; }
+.cb-mode { width: 108px; }
+.cb-mode .cell-input { text-align: center; font-family: var(--mono); }
+.cb-action { width: 52px; text-align: center; }
+.row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  background: #8a97a8;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.row-icon-add { background: var(--accent); }
+.row-icon-sub { background: var(--danger); }
+.cb-add-row td { border-bottom: 0; padding-top: 4px; padding-bottom: 0; }
+.cb-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.cb-actions .status { margin: 0; font-size: 12px; word-break: break-all; }
+.cb-output { color: var(--accent); font-size: 12.5px; }
+.cb-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.cb-actions .btn { flex: 0 0 auto; height: 38px; padding: 0 20px; }
+.log { margin-top: 10px; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">BOM 清理<span class="version">clearbom</span></div>
+    <div class="topbar-links">
+      <a class="help" href="regex-help.pdf" target="_blank" rel="noopener" title="打开正则表达式帮助">帮助</a>
+      <a class="back" href="/">← 返回首页</a>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="path-row">
+      <div class="path-wrap">
+        <input class="text-input" id="path" type="text"
+               placeholder="Excel 或 CSV 的 BOM 文件。例如 E:\BOM\PK20-1000_bom.xlsx"
+               autocomplete="off" spellcheck="false">
+      </div>
+      <button class="btn secondary" id="browseBtn" type="button">选择文件</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="cb-head">
+      <h2>删除规则</h2>
+      <span id="countLabel">0 条</span>
+    </div>
+    <div class="table-wrap">
+      <table class="plain cb-table">
+        <thead>
+          <tr>
+            <th class="cb-col" title="Excel 列字母，例如 E 表示第 5 列">列</th>
+            <th title="正则表达式，按列号所在的单元格文字匹配">匹配正则</th>
+            <th class="cb-mode" title="-S 删除本行和所有子行；-s 只删除本行的子行；-F 删除父行和所有子行；-f 只删除父行的所有子行">参数</th>
+            <th class="cb-action"></th>
+          </tr>
+        </thead>
+        <tbody id="ruleRows">
+          <tr class="cb-add-row" id="addRow">
+            <td colspan="3"></td>
+            <td class="cb-action">
+              <button class="row-icon row-icon-add" id="addBtn" type="button" title="添加规则">+</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="cb-actions">
+      <p class="status" id="status" hidden></p>
+      <p class="status" id="saveLocation" hidden>保存位置：<a id="saveLink" href="#">…</a></p>
+      <a class="cb-output" id="outputLink" href="#" target="_blank" rel="noopener" hidden>打开结果</a>
+      <div class="cb-tools">
+        <button class="btn secondary" id="importBtn" type="button">导入</button>
+        <button class="btn secondary" id="exportBtn" type="button">另存为</button>
+        <button class="btn secondary" id="saveRulesBtn" type="button">保存规则</button>
+      </div>
+      <button class="btn" id="runBtn" type="button" disabled>清理 BOM</button>
+    </div>
+    <pre class="log" id="log" hidden></pre>
+  </section>
+</main>
+
+<script src="/assets/complete.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const pathInput = $('path');
+const status = $('status');
+const runBtn = $('runBtn');
+let openFolderToken = '';
+
+function makeInput(field, placeholder, kind) {
+  const input = document.createElement('input');
+  input.type = kind || 'text';
+  input.className = 'cell-input';
+  input.dataset.field = field;
+  input.placeholder = placeholder;
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  return input;
+}
+
+function appendRule(rule) {
+  const tr = document.createElement('tr');
+  tr.className = 'cb-rule-row';
+
+  const colCell = document.createElement('td');
+  colCell.className = 'cb-col';
+  const columnInput = makeInput('column', 'E');
+  colCell.appendChild(columnInput);
+  tr.appendChild(colCell);
+
+  const patternCell = document.createElement('td');
+  const patternInput = makeInput('pattern', '例如 ^BSK');
+  patternCell.appendChild(patternInput);
+  tr.appendChild(patternCell);
+
+  const modeCell = document.createElement('td');
+  modeCell.className = 'cb-mode';
+  const modeInput = makeInput('mode', '-S');
+  modeInput.maxLength = 2;
+  modeCell.appendChild(modeInput);
+  tr.appendChild(modeCell);
+
+  if (rule) {
+    columnInput.value = rule.column || '';
+    patternInput.value = rule.pattern || '';
+    if (rule.mode) modeInput.value = '-' + rule.mode;
+  }
+
+  const actionCell = document.createElement('td');
+  actionCell.className = 'cb-action';
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'row-icon row-icon-sub';
+  remove.textContent = '−';
+  remove.title = '删除规则';
+  remove.addEventListener('click', () => {
+    const rows = $('ruleRows').querySelectorAll('tr.cb-rule-row');
+    if (rows.length > 1) tr.remove();
+    else tr.querySelectorAll('input').forEach((el) => { el.value = ''; });
+    renumber();
+  });
+  actionCell.appendChild(remove);
+  tr.appendChild(actionCell);
+
+  $('ruleRows').insertBefore(tr, $('addRow'));
+  renumber();
+  return tr;
+}
+
+function renumber() {
+  const rows = $('ruleRows').querySelectorAll('tr.cb-rule-row');
+  $('countLabel').textContent = rows.length + ' 条';
+}
+
+function setRules(rules) {
+  $('ruleRows').querySelectorAll('tr.cb-rule-row').forEach((row) => row.remove());
+  if (rules && rules.length) rules.forEach((rule) => appendRule(rule));
+  else appendRule();
+}
+
+async function loadRules() {
+  try {
+    const data = await postJson('api/rules-load', {});
+    if (data.rules && data.rules.length) setRules(data.rules);
+  } catch (error) {
+    // 默认规则不可用时保留空行，不打断页面
+  }
+}
+
+function readRules() {
+  const rows = Array.from($('ruleRows').querySelectorAll('tr.cb-rule-row'));
+  const rules = [];
+  for (const row of rows) {
+    const column = row.querySelector('[data-field="column"]').value.trim();
+    const pattern = row.querySelector('[data-field="pattern"]').value;
+    const mode = row.querySelector('[data-field="mode"]').value.trim().replace(/^-/, '');
+    if (!column && !pattern.trim() && !mode) continue;  // 整行为空
+    if (!/^[A-Za-z]{1,3}$/.test(column)) {
+      throw new Error('列请填写 Excel 列字母，例如 E。');
+    }
+    if (!pattern.trim()) {
+      throw new Error('请填写匹配正则表达式。');
+    }
+    if (!['S', 's', 'F', 'f'].includes(mode)) {
+      throw new Error('参数请填写 -S、-s、-F 或 -f 之一，不能组合使用。');
+    }
+    rules.push({
+      column: column.toUpperCase(),
+      pattern,
+      mode,
+    });
+  }
+  if (!rules.length) throw new Error('请至少添加一条规则。');
+  return rules;
+}
+
+function updateButton() {
+  runBtn.disabled = !pathInput.value.trim();
+}
+
+pathInput.addEventListener('input', () => {
+  updateButton();
+  hideStatus();
+});
+attachComplete(pathInput, 'bom-compare');
+
+$('browseBtn').addEventListener('click', async () => {
+  try {
+    const path = await pickPath({
+      kind: 'file',
+      title: '选择 BOM 文件',
+      filetypes: [
+        ['BOM 文件', '*.xlsx *.xlsm *.csv'],
+        ['Excel 文件', '*.xlsx *.xlsm'],
+        ['CSV 文件', '*.csv'],
+        ['所有文件', '*.*'],
+      ],
+      start: pathInput.value,
+    });
+    if (path) {
+      pathInput.value = path;
+      updateButton();
+    }
+    hideStatus();
+  } catch (error) {
+    showStatus(error.message, true);
+  }
+});
+
+$('addBtn').addEventListener('click', () => {
+  const row = appendRule();
+  row.querySelector('[data-field="column"]').focus();
+});
+
+$('saveLink').addEventListener('click', async (event) => {
+  event.preventDefault();
+  if (!openFolderToken) return;
+  try {
+    await openFolder(openFolderToken);
+  } catch (error) {
+    showStatus(error.message, true);
+  }
+});
+
+runBtn.addEventListener('click', async () => {
+  let rules;
+  try {
+    rules = readRules();
+  } catch (error) {
+    showStatus(error.message, true);
+    return;
+  }
+  if (!pathInput.value.trim()) {
+    showStatus('请选择 BOM 文件。', true);
+    return;
+  }
+
+  $('saveLocation').hidden = true;
+  $('outputLink').hidden = true;
+  $('log').hidden = true;
+  runBtn.disabled = true;
+  runBtn.textContent = '处理中…';
+  showProgress();
+  showStatus('正在清理 BOM，请稍候…');
+  try {
+    const data = await postJson('api/run', {
+      path: pathInput.value.trim(),
+      rules,
+    });
+    render(data);
+    const warns = (data.warnings || []).length;
+    showStatus(
+      '完成：删除 ' + data.counts.removed + ' 行'
+      + (warns ? '（有 ' + warns + ' 条提示，见下方日志）。' : '。'),
+      false,
+    );
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    hideProgress();
+    runBtn.textContent = '清理 BOM';
+    updateButton();
+  }
+});
+
+function render(data) {
+  const counts = data.counts || {};
+  $('saveLink').textContent = (data.save_locations && data.save_locations[0])
+    ? data.save_locations[0].path
+    : '';
+  openFolderToken = (data.save_locations && data.save_locations[0])
+    ? data.save_locations[0].open_folder_token
+    : '';
+  $('saveLocation').hidden = !openFolderToken;
+
+  if (data.output_url) {
+    $('outputLink').href = data.output_url;
+    $('outputLink').hidden = false;
+  }
+
+  const log = $('log');
+  if (data.log) {
+    log.textContent = data.log;
+    log.hidden = false;
+  } else {
+    log.hidden = true;
+  }
+}
+
+function showStatus(message, isError = false) {
+  status.textContent = message;
+  status.hidden = false;
+  status.classList.toggle('error', isError);
+  status.classList.toggle('ok', !isError);
+}
+
+function hideStatus() {
+  status.hidden = true;
+  status.classList.remove('error');
+  status.classList.remove('ok');
+}
+
+appendRule();
+updateButton();
+loadRules();
+
+$('saveRulesBtn').addEventListener('click', async () => {
+  let rules;
+  try {
+    rules = readRules();
+  } catch (error) {
+    showStatus(error.message, true);
+    return;
+  }
+  showProgress();
+  try {
+    const data = await postJson('api/rules-save', { rules });
+    showStatus('规则已保存：' + data.path);
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    hideProgress();
+  }
+});
+
+$('exportBtn').addEventListener('click', async () => {
+  let rules;
+  try {
+    rules = readRules();
+  } catch (error) {
+    showStatus(error.message, true);
+    return;
+  }
+  try {
+    const dest = await pickPath({
+      kind: 'save',
+      title: '另存规则',
+      defaultextension: '.json',
+      filetypes: [['规则文件', '*.json'], ['所有文件', '*.*']],
+    });
+    if (!dest) return;
+    showProgress();
+    try {
+      const data = await postJson('api/rules-export', { rules, dest });
+      showStatus('已另存为：' + data.path);
+    } finally {
+      hideProgress();
+    }
+  } catch (error) {
+    showStatus(error.message, true);
+  }
+});
+
+$('importBtn').addEventListener('click', async () => {
+  try {
+    const path = await pickPath({
+      kind: 'file',
+      title: '选择规则 JSON',
+      filetypes: [['规则文件', '*.json'], ['所有文件', '*.*']],
+    });
+    if (!path) return;
+    showProgress();
+    try {
+      const data = await postJson('api/rules-import', { path });
+      setRules(data.rules);
+      showStatus('已导入 ' + data.rules.length + ' 条规则。');
+    } finally {
+      hideProgress();
+    }
+  } catch (error) {
+    showStatus(error.message, true);
+  }
+});
+</script>
+</body>
+</html>

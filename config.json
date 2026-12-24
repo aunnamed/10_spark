@@ -2,11 +2,12 @@
   "_说明": "功能模块配置文件。增减功能模块请编辑 modules 数组：id 唯一；entry 为脚本、web 为 Web 接口、page 为页面，均相对本文件；version 为脚本版本号；enabled=false 可临时隐藏。修改后需重启 server.py 生效。server 与 update 两项属于本机设置，在线更新时会被保留。",
   "site_title": "图纸处理工具集",
   "site_subtitle": "PDF 与 BOM 批处理工具，全部在本机运行，文件不会上传到外部网络。",
-  "version": "1.21.11",
+  "version": "1.21.21",
   "core_files": [
     "server.py",
     "webcore.py",
     "transfer.py",
+    "clearbom/regex-help.pdf",
     "web/home.html",
     "web/style.css",
     "web/complete.js"
@@ -68,11 +69,21 @@
       "id": "renamepdf",
       "name": "PDF 批量重命名",
       "description": "为 PDF 图纸增加或删除前后缀。",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "enabled": true,
       "entry": "renamepdf/renamepdf.py",
       "web": "renamepdf/web.py",
       "page": "renamepdf/index.html"
+    },
+    {
+      "id": "noname",
+      "name": "零件名清单",
+      "description": "读取 PDF 文件名与右下角固定区域的零件名，生成 namelist.xlsx。",
+      "version": "1.0.3",
+      "enabled": true,
+      "entry": "noname/noname.py",
+      "web": "noname/web.py",
+      "page": "noname/index.html"
     },
     {
       "id": "mkbom",
@@ -93,6 +104,16 @@
       "entry": "diffbom/diffbom.py",
       "web": "diffbom/web.py",
       "page": "diffbom/index.html"
+    },
+    {
+      "id": "clearbom",
+      "name": "BOM 清理",
+      "description": "按层级规则删除 BOM 中的行，另存为 <原名>_clear。",
+      "version": "1.4.0",
+      "enabled": true,
+      "entry": "clearbom/clearbom.py",
+      "web": "clearbom/web.py",
+      "page": "clearbom/index.html"
     },
     {
       "id": "tolcal",

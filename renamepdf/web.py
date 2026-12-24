@@ -43,6 +43,7 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
     reverse = bool(payload.get("reverse", False))
     use_prefix = bool(payload.get("use_prefix", True))
     use_suffix = bool(payload.get("use_suffix", True))
+    upper = bool(payload.get("upper", False))
     if not use_prefix and not use_suffix:
         raise ValueError("请至少勾选前缀或后缀。")
 
@@ -76,8 +77,8 @@ def handle(action: str, payload: dict, query: dict, raw: bytes = b"") -> dict:
         remove=reverse,
         use_prefix=use_prefix,
         use_suffix=use_suffix,
-        case_mode="lower",
-        case_explicit=False,
+        case_mode="upper" if upper else "lower",
+        case_explicit=upper,
     )
 
     records: list[dict] = []

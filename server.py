@@ -47,7 +47,10 @@ TEXT_TYPES = {
     ".md": "text/plain; charset=utf-8",
 }
 
-ALLOWED_SYNC_SUFFIXES = {".py", ".html", ".css", ".js", ".json"}
+ALLOWED_SYNC_SUFFIXES = {".py", ".html", ".css", ".js", ".json", ".pdf"}
+
+# 模块目录里可以随页面直接下载的说明文件类型
+MODULE_ASSET_TYPES = {".html", ".pdf", ".png", ".svg"}
 
 
 # ---------------------------------------------------------------- 配置与模块
@@ -565,18 +568,30 @@ class Handler(BaseHTTPRequestHandler):
             self._text(404, "页面不存在")
             return
         module_id = parts[0]
-        if not has_slash:  # /m/<id> -> /m/<id>/
+        if not has_slash and len(parts) == 1:  # /m/<id> -> /m/<id>/
             self._send(301, "text/plain; charset=utf-8", b"",
                        {"Location": f"/m/{quote(module_id)}/"})
             return
-        if len(parts) > 2 or (len(parts) == 2 and parts[1] != "index.html"):
+        if len(parts) > 2:
             self._text(404, "页面不存在")
             return
         module = MODULES.get(module_id)
         if module is None:
             self._text(404, "模块不存在或已停用")
             return
-        self._send_file(module["_page"], ".html")
+        if len(parts) == 1:
+            self._send_file(module["_page"], ".html")
+            return
+        # 模块目录内的说明文件（如帮助 PDF）允许随页面一起访问
+        name = parts[1]
+        folder = module["_page"].parent
+        target = (folder / name).resolve()
+        if (folder.resolve() not in target.parents
+                or target.suffix.lower() not in MODULE_ASSET_TYPES
+                or not target.is_file()):
+            self._text(404, "文件不存在")
+            return
+        self._send_file(target, target.suffix)
 
     def _serve_asset(self, rel: str) -> None:
         safe = Path(rel)

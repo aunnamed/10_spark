@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "column": "E",
+      "pattern": "^A1$",
+      "mode": "S"
+    }
+  ]
+}
