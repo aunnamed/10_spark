@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 import base64
 import html
@@ -34,11 +34,11 @@ import typer
 
 MODULE_DIR = Path(__file__).resolve().parent
 
-# 报告页的样式与灯箱与 diffpdf 共用同一份（项目根目录的 lightbox.py）
+# 报告页的样式与灯箱与 diffpdf 共用同一份（仓库根目录的 common/lightbox.py）
 _ROOT = MODULE_DIR.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
-from lightbox import CSS, LIGHTBOX  # noqa: E402
+from common.lightbox import CSS, LIGHTBOX  # noqa: E402
 
 DEFAULT_DPI = 110
 JPEG_QUALITY = 82
@@ -119,153 +119,16 @@ def _esc(text: str) -> str:
     return html.escape(str(text), quote=True)
 
 
-CB_CSS = """
-/* 批注页沿用 diffpdf 的排版与灯箱，这里只补四处：每页一张图撑满、保存结果条、提示行间距 */
-.shots.one{grid-template-columns:1fr}
-.saved{display:none;margin:0 0 20px;padding:10px 14px;border:1px solid #e8eaef;
- border-left:3px solid #1a8b4a;border-radius:6px;background:#f7fdf9;font-size:12.5px;color:#4e5969}
-.saved.on{display:block}
-.saved .st{color:#3d4249;font-weight:600;margin-right:10px}
-.saved .sp{margin-right:14px;white-space:nowrap;color:#0b57c2;text-decoration:none}
-.saved .sp:hover{text-decoration:underline}
-.sumsub{margin:-14px 0 22px}
-"""
+def _read_asset(name: str) -> str:
+    """读取模块目录下的前端资源；生成报告时整段内联，报告仍可单独拷走。"""
+    return (MODULE_DIR / name).read_text(encoding="utf-8")
 
-# 批注页面自己的保存动作：把灯箱里的批注交给服务端写回 PDF。
-# 这段必须在 LIGHTBOX 之前执行：灯箱启动时读取 window.LB_* 覆盖默认文案与保存方式。
-CB_SCRIPT = r"""<script>
-(function () {
-  var META = window.CP_META || {};
-  var api = META.api || '/m/commentpdf/api/save';
-  var busy = false;
 
-  function toast(msg, hold) {
-    var el = document.querySelector('.toast');
-    if (!el) { return; }
-    el.textContent = msg;
-    el.classList.add('on');
-    clearTimeout(toast.t);
-    toast.t = setTimeout(function () { el.classList.remove('on'); }, hold || 2400);
-  }
-
-  // 每页用灯箱同一套绘制函数重绘成透明 PNG，后端整页贴图，保证与网页所见一致
-  function snapshot(img, list) {
-    var wPt = parseFloat(img.getAttribute('data-w'));
-    var hPt = parseFloat(img.getAttribute('data-h'));
-    if (!(wPt > 0) || !(hPt > 0)) { return ''; }
-    var W = Math.min(3600, Math.max(1, Math.round(wPt * 300 / 72)));
-    var H = Math.max(1, Math.round(W * hPt / wPt));
-    return window.LB_SNAPSHOT(list, W, H);
-  }
-
-  // 灯箱按图片 id 存批注，这里换算成 {文件序号: {页码: "data:image/png;base64,…"}} 交给后端
-  function collect(items) {
-    var byFile = {}, out = [];
-    Array.prototype.forEach.call(document.querySelectorAll('img.zm'), function (img) {
-      var list = items[img.id];
-      if (!list || !list.length) { return; }
-      var file = parseInt(img.getAttribute('data-f'), 10);
-      var page = parseInt(img.getAttribute('data-p'), 10);
-      if (file !== file || page !== page) { return; }
-      try {
-        var png = snapshot(img, list);
-        if (png) { (byFile[file] = byFile[file] || {})[page] = png; }
-      } catch (err) {
-        // 单页导出失败就跳过该页，其余页照常保存
-        if (window.console) { console.warn('导出第 ' + (page + 1) + ' 页批注失败', err); }
-      }
-    });
-    Object.keys(byFile).forEach(function (file) {
-      out.push({ index: Number(file), pages: byFile[file] });
-    });
-    return out;
-  }
-
-  function fileNames(data) {
-    return (data.files || []).map(function (file) { return file.name; }).join('、');
-  }
-
-  function renderSaved(data) {
-    var box = document.querySelector('.saved');
-    if (!box) { return; }
-    box.replaceChildren();
-    var title = document.createElement('span');
-    title.className = 'st';
-    title.textContent = '已保存';
-    box.appendChild(title);
-    (data.files || []).forEach(function (file) {
-      var link = document.createElement('a');
-      link.className = 'sp';
-      link.href = file.url;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.title = '下载批注后的 PDF';
-      link.textContent = file.name;
-      box.appendChild(link);
-    });
-    if (data.open_folder_token) {
-      var folder = document.createElement('a');
-      folder.className = 'sp';
-      folder.href = '#';
-      folder.textContent = '打开文件夹';
-      folder.addEventListener('click', function (e) {
-        e.preventDefault();
-        fetch('/api/open-folder', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: data.open_folder_token })
-        });
-      });
-      box.appendChild(folder);
-    }
-    box.classList.add('on');
-  }
-
-  window.LB_FAB = '保存为 PDF';
-  window.LB_EXPORT_TIP = '把批注写回 PDF';
-  window.LB_HINT = '点击放大；灯箱内滚轮缩放，← → 换页，↑ ↓ 换文件，Enter 批注，'
-    + '双击文字改字，Ctrl+C / Ctrl+V 复制粘贴批注，Shift 画正圆/正方/直线，Esc / X 关闭';
-  // 报告地址带随机令牌，草稿改用固定的报告名，重新生成同名页面后还能接着批注
-  window.LB_DRAFT_KEY = 'commentpdf.annos.v1:' + (META.draft || META.title || '');
-
-  window.LB_SAVE = function (items) {
-    if (busy) { return Promise.resolve(false); }
-    if (location.protocol === 'file:') {
-      toast('请从功能页打开这个批注页面，保存才有效');
-      return Promise.resolve(false);
-    }
-    var files = collect(items);
-    if (!files.length) {
-      toast('还没有可保存的批注');
-      return Promise.resolve(false);
-    }
-    busy = true;
-    toast('正在生成 PDF…', 60000);
-    return fetch(api, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: META.token, files: files })
-    }).then(function (resp) {
-      return resp.text().then(function (text) {
-        var data = null;
-        try { data = JSON.parse(text); } catch (err) { data = null; }
-        if (!data) { throw new Error('保存失败：服务返回了非 JSON 内容（HTTP ' + resp.status + '）'); }
-        if (!resp.ok || !data.ok) { throw new Error(data.error || ('保存失败：HTTP ' + resp.status)); }
-        return data;
-      });
-    }).then(function (data) {
-      busy = false;
-      renderSaved(data);
-      toast('已保存 ' + fileNames(data));
-      return true;
-    }).catch(function (err) {
-      busy = false;
-      toast(err && err.message ? err.message : '保存失败');
-      return false;
-    });
-  };
-})();
-</script>"""
+# 报告骨架、单页片段、补充样式（在 diffpdf 那份之上）与保存脚本
+REPORT_TEMPLATE = _read_asset("report.html")
+PAGE_TEMPLATE = _read_asset("page.html")
+REPORT_CSS = _read_asset("report.css")
+SAVE_JS = _read_asset("save.js")
 
 
 def _page_markup(file_index: int, page_index: int, page: dict,
@@ -274,19 +137,15 @@ def _page_markup(file_index: int, page_index: int, page: dict,
     number = page_index + 1
     width, height = page["width"], page["height"]
     label = f"{_esc(name)} · 第 {number} 页" if grouped else f"第 {number} 页"
-    return (
-        "<div class='pg'>"
-        f"<div class='pgh'><span>p.{number}</span>"
-        f"<span class='sz'>{width:.0f}×{height:.0f} pt</span></div>"
-        "<div class='shots one'><figure class='shot'><div class='shotbox'>"
-        f"<img class='zm' id='ia-f{file_index}-pg{page_index}' data-gal='f{file_index}' "
-        f"data-f='{file_index}' data-p='{page_index}' "
-        f"data-w='{width:.0f}' data-h='{height:.0f}' loading='lazy' alt='' "
-        f"src='data:image/jpeg;base64,{page['image']}'>"
-        "<canvas class='thanno' aria-hidden='true'></canvas><i class='badge'></i></div>"
-        f"<figcaption>{label}</figcaption>"
-        "</figure></div></div>"
-    )
+    return (PAGE_TEMPLATE
+            .replace("__NUMBER__", str(number))
+            .replace("__FILE__", str(file_index))
+            .replace("__PAGE__", str(page_index))
+            .replace("__W__", f"{width:.0f}")
+            .replace("__H__", f"{height:.0f}")
+            .replace("__SIZE__", f"{width:.0f}×{height:.0f}")
+            .replace("__IMAGE__", page["image"])
+            .replace("__LABEL__", label))
 
 
 def build_report(entries: list[dict], dest: Path, token: str = "",
@@ -326,22 +185,18 @@ def build_report(entries: list[dict], dest: Path, token: str = "",
     }
     meta_text = json.dumps(meta, ensure_ascii=False).replace("</", "<\\/")
 
-    document = f"""<!doctype html>
-<html lang='zh-CN'><head><meta charset='utf-8'>
-<meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>{_esc(title)}</title><style>{CSS}{CB_CSS}</style></head><body><div class='deck'>
-<div class='files'><span class='dir'>{head_left}</span><span class='to'>·</span>
-<span class='fl'>{head_right}</span></div>
-<div class='sum'>共 <b>{total}</b> 页 · <b>{len(entries)}</b> 个文件</div>
-<div class='sumsub'>点击图片进入灯箱批注；批注后点右下角「保存为 PDF」，生成 原名_annotated.pdf</div>
-<div class='saved'></div>
-{"".join(blocks)}
-</div>
-<script>window.CP_META = {meta_text};</script>
-{CB_SCRIPT}
-{LIGHTBOX}
-</body></html>
-"""
+    # __PAGES__ 最后替换：页片段的 base64 与文件名不会被当成占位符再替换一次
+    document = (REPORT_TEMPLATE
+                .replace("__TITLE__", _esc(title))
+                .replace("__HEAD_LEFT__", head_left)
+                .replace("__HEAD_RIGHT__", head_right)
+                .replace("__TOTAL__", str(total))
+                .replace("__FILE_COUNT__", str(len(entries)))
+                .replace("__CSS__", CSS + REPORT_CSS)
+                .replace("__META__", meta_text)
+                .replace("__SAVE_JS__", SAVE_JS)
+                .replace("__LIGHTBOX__", LIGHTBOX)
+                .replace("__PAGES__", "".join(blocks)))
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(document, encoding="utf-8")
     return dest

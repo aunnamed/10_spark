@@ -1,0 +1,9 @@
+/* 批注页沿用 diffpdf 的排版与灯箱，这里只补四处：每页一张图撑满、保存结果条、提示行间距 */
+.shots.one{grid-template-columns:1fr}
+.saved{display:none;margin:0 0 20px;padding:10px 14px;border:1px solid #e8eaef;
+ border-left:3px solid #1a8b4a;border-radius:6px;background:#f7fdf9;font-size:12.5px;color:#4e5969}
+.saved.on{display:block}
+.saved .st{color:#3d4249;font-weight:600;margin-right:10px}
+.saved .sp{margin-right:14px;white-space:nowrap;color:#0b57c2;text-decoration:none}
+.saved .sp:hover{text-decoration:underline}
+.sumsub{margin:-14px 0 22px}

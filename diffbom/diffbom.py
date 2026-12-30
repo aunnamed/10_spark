@@ -16,6 +16,19 @@ import typer
 ENCODINGS = ("utf-8-sig", "gbk", "gb18030", "utf-8", "big5")
 SUPPORTED_SUFFIXES = {".csv", ".xlsx", ".xlsm"}
 
+MODULE_DIR = Path(__file__).resolve().parent
+
+
+def _read_asset(name: str) -> str:
+    """读取模块目录下的报告模板资源；生成时整段内联，报告仍可单独拷走。"""
+    return (MODULE_DIR / name).read_text(encoding="utf-8")
+
+
+# 报告骨架、样式与表格对齐脚本
+REPORT_TEMPLATE = _read_asset("report.html")
+REPORT_CSS = _read_asset("report.css")
+REPORT_JS = _read_asset("report.js")
+
 # 零件号列的备选表头，与 mkbom 的 HEADER_ALIASES["part"] 保持一致
 PART_KEY_ALIASES = ("代号", "零件号", "图号", "零件代号", "partno", "partnumber")
 
@@ -427,124 +440,11 @@ def build_html(result: dict) -> str:
         if result["same"] else ""
     )
     content = notice + "".join(render_sheet(sheet) for sheet in result["sheets"])
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BOM 内容对比报告</title>
-<style>
-* {{ box-sizing: border-box; }}
-body {{ margin: 0; background: #f4f5f7; color: #1f2937; font: 14px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif; }}
-main {{ padding: 24px 24px 48px; }}
-h1 {{ margin: 0 0 6px; font-size: 25px; }}
-.subtitle {{ color: #6b7280; margin-bottom: 20px; font-size: 13px; }}
-.same-note {{ margin-bottom: 16px; color: #15803d; font-size: 16px; }}
-.sheet {{ margin-top: 24px; }}
-.sheet h2 {{ margin: 0 0 8px; font-size: 18px; }}
-.split {{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }}
-.pane {{ min-width: 0; }}
-.pane-title {{ margin: 0 0 7px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }}
-.table-wrap {{ width: 100%; height: 62vh; min-width: 240px; min-height: 180px; overflow: auto; resize: both; background: #fff; border: 1px solid #d7dce2; border-radius: 8px; }}
-table {{ width: max-content; min-width: 100%; border-collapse: collapse; table-layout: auto; }}
-th, td {{ padding: 7px 10px; border-right: 1px solid #edf0f2; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: top; }}
-th {{ position: sticky; top: 0; z-index: 1; background: #f9fafb; color: #4b5563; font-size: 12px; text-align: center; white-space: nowrap; }}
-td {{ min-width: 90px; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }}
-.row-number {{ width: 48px; min-width: 48px; max-width: 48px; text-align: right; color: #6b7280; font-family: Consolas, monospace; background: #f9fafb; }}
-.diff-old {{ background: #dcfce7; color: #166534; font-weight: 600; }}
-.diff-new {{ background: #fee2e2; color: #b91c1c; font-weight: 600; }}
-.placeholder {{ background: #e5e7eb; color: transparent; }}
-th.placeholder, .row-number.placeholder {{ color: #6b7280; }}
-</style>
-</head>
-<body><main>
-<h1>BOM 内容对比报告</h1>
-<div class="subtitle">生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} · 仅比较内容，不比较格式 · 灰色行/列用于对齐 · 拖动表格右下角可同步调整两侧尺寸</div>
-{content}
-</main>
-<script>
-document.querySelectorAll('.sheet').forEach((sheet) => {{
-  const areas = sheet.querySelectorAll('.table-wrap');
-  if (areas.length !== 2) return;
-
-  const tables = Array.from(areas, (area) => area.querySelector('table'));
-  const headers = tables.map((table) => Array.from(table.rows[0].cells));
-  const columnWidths = headers[0].map((_, index) => Math.ceil(Math.max(
-    ...headers.map((cells) => cells[index].getBoundingClientRect().width),
-  )));
-  headers.forEach((cells) => cells.forEach((cell, index) => {{
-    const width = columnWidths[index] + 'px';
-    cell.style.width = width;
-    cell.style.minWidth = width;
-    cell.style.maxWidth = width;
-  }}));
-  tables.forEach((table) => {{ table.style.tableLayout = 'fixed'; }});
-
-  function alignRows() {{
-    const rowCount = Math.max(...tables.map((table) => table.rows.length));
-    // 读写分离：先批量清空，再统一读取，最后批量写入。
-    // 逐行读写会让每行都触发一次整表布局，大表下会卡住数秒。
-    tables.forEach((table) => {{
-      for (const row of table.rows) row.style.height = '';
-    }});
-    const heights = new Array(rowCount);
-    for (let index = 0; index < rowCount; index++) {{
-      heights[index] = Math.max(...tables.map((table) => {{
-        const row = table.rows[index];
-        return row ? row.getBoundingClientRect().height : 0;
-      }}));
-    }}
-    tables.forEach((table) => {{
-      for (let index = 0; index < table.rows.length; index++) {{
-        table.rows[index].style.height = heights[index] + 'px';
-      }}
-    }});
-  }}
-
-  let alignTimer = 0;
-  function scheduleAlign() {{
-    clearTimeout(alignTimer);
-    alignTimer = setTimeout(alignRows, 120);
-  }}
-
-  // 先让表格完成首次绘制，再做行高对齐，避免打开报告时白屏
-  requestAnimationFrame(() => requestAnimationFrame(alignRows));
-
-  let resizing = false;
-  const observer = new ResizeObserver((entries) => {{
-    if (!resizing) {{
-      for (const entry of entries) {{
-        const source = entry.target;
-        const target = source === areas[0] ? areas[1] : areas[0];
-        const sourceRect = source.getBoundingClientRect();
-        const targetRect = target.getBoundingClientRect();
-        if (Math.abs(sourceRect.width - targetRect.width) < 2 &&
-            Math.abs(sourceRect.height - targetRect.height) < 2) continue;
-        resizing = true;
-        target.style.width = sourceRect.width + 'px';
-        target.style.height = sourceRect.height + 'px';
-        requestAnimationFrame(() => {{ resizing = false; }});
-        break;
-      }}
-    }}
-    requestAnimationFrame(scheduleAlign);
-  }});
-  areas.forEach((area) => observer.observe(area));
-
-  let scrolling = false;
-  areas.forEach((area) => {{
-    area.addEventListener('scroll', () => {{
-      if (scrolling) return;
-      const target = area === areas[0] ? areas[1] : areas[0];
-      scrolling = true;
-      target.scrollLeft = area.scrollLeft;
-      target.scrollTop = area.scrollTop;
-      requestAnimationFrame(() => {{ scrolling = false; }});
-    }});
-  }});
-}});
-</script>
-</body></html>"""
+    return (REPORT_TEMPLATE
+            .replace("__TIME__", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            .replace("__CSS__", REPORT_CSS)
+            .replace("__JS__", REPORT_JS)
+            .replace("__CONTENT__", content))
 
 
 app = typer.Typer(add_completion=False,

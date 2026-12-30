@@ -25,10 +25,10 @@ python server.py --no-open      # 不自动打开浏览器
 ```
 server.py          唯一入口：路由、静态资源、模块加载、在线更新
 webcore.py         公共能力：文件/文件夹令牌、原生选择框、任务锁、输出捕获、打开文件夹
-lightbox.py        报告页共享前端：样式与灯箱（含批注引擎），diffpdf 与 commentpdf 共用
+common/            跨模块共用代码：lightbox.py 与其 lightbox.css / .html / .js（报告页样式与灯箱）
 config.json        站点信息、服务设置、更新源、模块清单
 web/               共享前端：home.html、style.css、complete.js
-pdf2png/           模块：核心脚本 + web.py + index.html
+pdf2png/           模块：核心脚本 + web.py + index.html + 报告模板/样式/脚本
 diffpdf/
 diffbom/
 addtrialmark/
@@ -36,11 +36,14 @@ renamepdf/
 mkbom/
 ```
 
+`.py` 里不写内联的 HTML / CSS / JS：页面骨架放模板文件（如 `diffpdf/report.html`、`diffbom/report.css`、`tolcal/chart.js`），
+跨模块共用的放 `common/`，模块专属的放模块目录，都由脚本读取后内联进输出，保证报告仍是可单独拷走的单文件。
+
 ## 模块契约
 
 新增或修改模块时遵守以下约定：
 
-1. `config.json` 的 `modules` 中声明：`id`、`name`、`description`、`version`、`entry`、`web`、`page`，改功能后同步提升 `version`；`enabled: false` 可临时停用。模块目录里除这三个文件外还有规则、帮助文档等附属文件（如 `clearbom/rules.json`），必须写进该模块的 `assets` 数组，否则在线更新不会下载它们；能随脚本一起写在 `.py` 里的样式/脚本（如 diffpdf、commentpdf 的内联写法）优先内联，避免多一个需要同步的文件。
+1. `config.json` 的 `modules` 中声明：`id`、`name`、`description`、`version`、`entry`、`web`、`page`，改功能后同步提升 `version`；`enabled: false` 可临时停用。模块目录里除这三个文件外还有规则、帮助文档、报告模板等附属文件（如 `clearbom/rules.json`、`diffpdf/report.html`），必须写进该模块的 `assets` 数组，否则在线更新不会下载它们；`.py` 里不写内联 HTML / CSS / JS，一律放到模块目录或 `common/`。
 2. `web.py` 暴露统一入口：
 
    ```python
@@ -75,7 +78,7 @@ mkbom/
 
 约定：每个主处理请求开始前调用 `showProgress()`，并在 `finally` 中调用 `hideProgress()`，避免异常后进度条残留。
 
-报告页若要复用 diffpdf 的排版与灯箱，脚本里 `from lightbox import CSS, LIGHTBOX`，按 diffpdf 的 `.pg` / `.shot` / `img.zm`（含 `data-gal`、`data-w`、`data-h`）结构输出图片即可；要换保存动作或文案时，在引入 LIGHTBOX 之前设置 `window.LB_SAVE` / `window.LB_FAB` / `window.LB_HINT` / `window.LB_DRAFT_KEY`（见 lightbox.py 开头说明）。
+报告页若要复用 diffpdf 的排版与灯箱，脚本里 `from common.lightbox import CSS, LIGHTBOX`（先把仓库根目录加入 `sys.path`），按 diffpdf 的 `.pg` / `.shot` / `img.zm`（含 `data-gal`、`data-w`、`data-h`）结构输出图片即可；要换保存动作或文案时，在引入 LIGHTBOX 之前设置 `window.LB_SAVE` / `window.LB_FAB` / `window.LB_HINT` / `window.LB_DRAFT_KEY`（见 `common/lightbox.js` 开头说明）。
 
 ## UI 规范
 

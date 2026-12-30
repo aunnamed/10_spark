@@ -1,0 +1,228 @@
+*{box-sizing:border-box}
+body{min-height:100vh;margin:0;padding:30px 24px 60px;background:#fff;color:#1d2129;
+ font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",Segoe UI,sans-serif}
+.deck{max-width:1080px;margin:0 auto}
+.files{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+ align-items:center;gap:10px;padding-bottom:14px;
+ margin-bottom:24px;border-bottom:1px solid #e8eaef;font-size:13px;color:#4e5969}
+.files b{font-weight:600;color:#1d2129;word-break:break-all}
+.files>.dir{min-width:0;overflow-wrap:anywhere}
+.files>.fl{white-space:normal;overflow-wrap:anywhere}
+.files>.dir:last-child,.files>.fl:last-child{justify-self:end;text-align:right}
+.files .to{color:#a8adb8;font-size:18px;line-height:1;text-align:center}
+.sum{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;padding:10px 14px;
+ margin:-8px 0 22px;border-radius:8px;background:#f6f7fa;color:#4e5969;font-size:12.5px}
+.sum b{color:#1d2129;font-weight:600}
+.sumsub{color:#8f959e;font-size:11.5px}
+.metabox{margin:0 0 22px;padding:10px 14px;border:1px solid #e8eaef;border-left:3px solid #f0a020;
+ border-radius:6px;background:#fffdf7;font-size:12px}
+.metatitle{margin-bottom:6px;color:#a8874a;font-weight:600;font-size:11.5px}
+.metabox table{border-collapse:collapse;width:100%}
+.metabox th{width:1%;white-space:nowrap;text-align:left;padding:2px 10px 2px 0;
+ color:#8f959e;font-weight:500;vertical-align:top}
+.metabox td{padding:2px 0;color:#3d4249;word-break:break-all;vertical-align:top}
+.metabox td.ma{color:#c82828}
+.metabox td.mb{color:#1a8b4a}
+.metabox td.to{width:1%;padding:2px 8px;color:#c2c7d0}
+.pgh .sz{flex:0 0 auto;color:#a8874a;font-size:11.5px}
+.pgh .err{color:#c82828}
+.pg{margin-bottom:32px}
+.pgh{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px;
+ font-size:12px;color:#8f959e;gap:12px;flex-wrap:wrap}
+.pgh span:first-child{overflow-wrap:anywhere;min-width:0}
+.pgh .cl{color:#c82828}
+.pgh .cr{color:#1a8b4a}
+.pgh .ar{color:#b9bec7}
+.pgh .ratio{flex:0 0 auto}
+.pgh .ratio{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+ font-size:12.5px;font-weight:600;color:#c0392b}
+#lb .anno{position:absolute;inset:0;z-index:2;pointer-events:none;
+ touch-action:none;-ms-touch-action:none}
+#lb .anno.draw{pointer-events:auto;cursor:crosshair}
+#lb .bar{position:absolute;z-index:6;left:50%;top:12px;transform:translateX(-50%);
+ display:flex;align-items:center;gap:6px;width:max-content;max-width:calc(100% - 210px);
+ padding:5px 8px;border-radius:12px;background:var(--lb-fill);
+ border:1px solid var(--lb-line);box-shadow:0 8px 30px rgba(0,0,0,.4)}
+#lb .tb{height:30px;min-width:34px;padding:0 8px;display:inline-flex;align-items:center;
+ justify-content:center;gap:5px;border:1px solid var(--lb-line);border-radius:7px;
+ background:var(--lb-ctl);color:#eef0f4;font-size:12.5px;line-height:1;cursor:pointer}
+#lb .tb:hover{background:var(--lb-hover)}
+#lb .tb.act{background:#2f6cf6;border-color:#2f6cf6;color:#fff}
+#lb .tb i{font-style:normal;font-size:10px;opacity:.75}
+#lb .tb svg{width:16px;height:16px;display:block;pointer-events:none}
+#lb .sep{width:1px;height:20px;background:var(--lb-line);margin:0 1px}
+#lb .fly{position:absolute;z-index:7;left:50%;top:54px;transform:translateX(-50%);
+ display:none;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 190px);
+ padding:6px 9px;border-radius:10px;background:var(--lb-fill);
+ border:1px solid var(--lb-line);box-shadow:0 10px 34px rgba(0,0,0,.5)}
+#lb .fly.on{display:flex}
+#lb .efly{flex-direction:column;align-items:stretch;gap:4px;padding:5px 6px}
+#lb .efly .tb{height:32px;justify-content:flex-start;padding:0 10px}
+#lb .fly .tb{height:28px;min-width:30px}
+#lb .fg{display:flex;align-items:center;gap:5px;color:#aeb5c1;font-size:11.5px;white-space:nowrap}
+#lb .num{width:46px;height:22px;padding:0 5px;border:1px solid var(--lb-line);
+ border-radius:5px;background:var(--lb-ctl);color:#f0f2f6;font-size:12px;
+ font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;text-align:center;outline:none}
+#lb .sws{display:inline-flex;align-items:center;gap:4px}
+#lb .sw{width:18px;height:18px;padding:0;border:1px solid rgba(255,255,255,.3);
+ border-radius:50%;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.32);
+ transition:transform .12s,box-shadow .12s}
+#lb .sw:hover{transform:scale(1.1)}
+/* 选中圈用固定中性灰：#8d949e，比面板(#101217)亮得多，又比白/彩色块暗一档 */
+#lb .sw.act{transform:scale(1.06);
+ box-shadow:inset 0 0 0 1px rgba(0,0,0,.32),0 0 0 2px #8d949e}
+#lb .cw.act{color:#ffd400;border-color:#ffd400;border-style:solid}
+#lb .cw{width:26px;height:22px;padding:0;border:1px dashed var(--lb-line);border-radius:5px;
+ background:var(--lb-ctl);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+#lb .cw:hover{background:var(--lb-hover)}
+#lb .dr{width:14px;height:14px;border-radius:50%;display:block;
+ background:conic-gradient(#e8352e,#f0a020,#e8c93a,#3fa844,#2aa7c4,#2f6cf6,#8a4bd6,#e8352e);
+ box-shadow:inset 0 0 0 1px rgba(0,0,0,.3)}
+#lb .rng{width:70px;height:16px;accent-color:#2f6cf6;background:none}
+#lb .fg i{font-style:normal;min-width:20px;padding:1px 4px;text-align:center;color:#e6e9ef;
+ background:var(--lb-ctl);border-radius:4px;font-size:11px}
+#lb .wheel{position:absolute;z-index:9;left:50%;top:96px;transform:translateX(-50%);
+ display:none;flex-direction:column;gap:7px;padding:10px;border-radius:11px;
+ background:var(--lb-fill);border:1px solid var(--lb-line);
+ box-shadow:0 14px 40px rgba(0,0,0,.55)}
+#lb .wheel.on{display:flex}
+#lb .wheel canvas{width:150px;height:150px;border-radius:8px;cursor:crosshair;display:block}
+#lb .wbot{display:flex;align-items:center;gap:8px;justify-content:center}
+#lb .wbot input{width:104px;accent-color:#2f6cf6}
+#lb .wbot button{height:22px;padding:0 9px;border:1px solid var(--lb-line);
+ border-radius:5px;background:#2f6cf6;color:#fff;font-size:11.5px;cursor:pointer}
+#lb .prev-c{width:22px;height:22px;border-radius:5px;border:1px solid var(--lb-line);
+ box-shadow:inset 0 0 0 1px rgba(0,0,0,.35)}
+#lb .txtin{position:absolute;z-index:8;display:none;width:120px;height:18px;padding:0 1px;
+ border:1px dashed #e8352e;border-radius:3px;background:var(--lb-fill);color:#fff;
+ outline:none;box-sizing:border-box;line-height:1.16;font-weight:600;
+ font-family:-apple-system,"PingFang SC","Microsoft YaHei",Segoe UI,sans-serif}
+#lb .txtin::placeholder{color:transparent}
+#lb .caret{min-width:16px;padding:0 2px}
+#lb .cf{position:absolute;inset:0;z-index:10;display:none;align-items:center;justify-content:center;
+ background:rgba(8,10,14,.55)}
+#lb .cf.on{display:flex}
+.fab{position:fixed;right:22px;bottom:22px;z-index:40;display:none;height:38px;padding:0 16px;
+ border-radius:19px;border:1px solid rgba(0,0,0,.08);background:#2f6cf6;color:#fff;font-size:13px;
+ cursor:pointer;box-shadow:0 8px 24px rgba(47,108,246,.35);font-family:inherit}
+.fab:hover{background:#255ee0}
+.fab.on{display:block}
+/* 用 ~ 而不是 +：提示条 .toast 插在 #lb 和 .fab 之间，相邻兄弟选择器会失效，
+   灯箱打开时右下角会残留一个被遮住的蓝色按钮。 */
+#lb.on ~ .fab{display:none}
+/* 主视图左下角：带批注图片导航，与右下角导出按钮对称 */
+.annav{position:fixed;left:22px;bottom:22px;z-index:40;display:none;align-items:center;gap:2px;
+ height:38px;padding:0 4px;border-radius:19px;border:1px solid rgba(0,0,0,.08);
+ background:#2f6cf6;color:#fff;box-shadow:0 8px 24px rgba(47,108,246,.35)}
+.annav.on{display:flex}
+#lb.on ~ .annav{display:none}
+.annav button{width:30px;height:30px;padding:0;border:0;border-radius:15px;background:transparent;
+ color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-family:inherit}
+.annav button:hover:not(:disabled){background:rgba(255,255,255,.18)}
+.annav button:disabled{opacity:.45;cursor:default}
+.annav button svg{width:16px;height:16px;display:block;pointer-events:none}
+.annav .annum{width:auto;min-width:46px;height:30px;padding:0 6px;border-radius:15px;text-align:center;font-size:12px;line-height:1;
+ color:#eaf0ff;font-variant-numeric:tabular-nums;user-select:none;white-space:nowrap;cursor:pointer}
+.annav .annum:hover{background:rgba(255,255,255,.16)}
+.annav .annum u{text-decoration:underline;text-decoration-skip-ink:none;text-underline-offset:2px}
+.annav .annum .anslash{opacity:.75}
+#lb #aexp.off{opacity:.4;cursor:default}
+#lb #aclear.off{opacity:.35;cursor:default}
+#lb #aclearc.off,#lb #aall.off{opacity:.35;cursor:default}
+#lb #acur.off{opacity:.35;cursor:default}
+#lb .alllab{font-size:12px;margin-left:7px;white-space:nowrap}
+.abox{min-width:300px;padding:16px 18px;border-radius:12px;background:var(--lb-fill);
+ border:1px solid var(--lb-line);box-shadow:0 18px 50px rgba(0,0,0,.55);text-align:center}
+.amsg{margin:0 0 12px;color:#e9ecf2;font-size:13px;line-height:1.6}
+.amsg span{color:#ffb454}
+.arow{display:flex;gap:8px;justify-content:center}
+.arow button{height:30px;padding:0 14px;border-radius:6px;font-size:12.5px;cursor:pointer;
+ border:1px solid var(--lb-line);background:var(--lb-ctl);color:#eef0f4}
+.arow button:hover{background:var(--lb-hover)}
+.arow button[data-act=export],.arow button[data-act=clear]{background:#2f6cf6;border-color:#2f6cf6;color:#fff}
+/* 提示条放在 #lb 之外：原来它在灯箱内部，关灯箱时 #lb{display:none} 会把它一起藏掉，
+   于是“已恢复批注”“导出成功”这类提示永远看不见。 */
+.toast{position:fixed;z-index:1200;left:50%;bottom:78px;transform:translateX(-50%);
+ display:none;padding:7px 14px;border-radius:16px;background:rgba(16,18,23,.92);color:#eef0f4;
+ border:1px solid rgba(255,255,255,.16);
+ font-size:12.5px;box-shadow:0 6px 20px rgba(0,0,0,.35);pointer-events:none}
+.toast.on{display:block}
+.shotbox{position:relative;display:block}
+.shotbox .thanno{position:absolute;left:0;top:0;pointer-events:none}
+/* 当前带批注图片：常驻蓝色高亮框，用伪元素，不改图片本身的 hasann 边框 */
+.shotbox::after{content:'';position:absolute;inset:0;z-index:4;border-radius:5px;
+ border:3px solid #2f6cf6;box-shadow:0 0 0 3px rgba(47,108,246,.2),0 0 20px rgba(47,108,246,.45);
+ opacity:0;transition:opacity .18s ease;pointer-events:none}
+.shot.anncur .shotbox::after{opacity:1}
+
+.shot .badge{position:absolute;right:5px;top:5px;z-index:3;display:none;min-width:16px;height:16px;
+ padding:0 4px;border-radius:8px;background:#f0a020;color:#3b2600;font-size:10px;line-height:16px;
+ text-align:center;font-style:normal;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+.shot.hasann .badge{display:block}
+.shot.hasann img{border-color:#f0a020;box-shadow:0 0 0 2px rgba(240,160,32,.35)}
+.shots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.shot{margin:0}
+.shot img{display:block;width:100%;border:1px solid #e8eaef;border-radius:5px;
+ cursor:zoom-in;background:#fff}
+.shot figcaption{margin-top:5px;text-align:center;font-size:11px;color:#a8adb8;
+ overflow-wrap:anywhere}
+.shot figcaption .cl{color:#c82828}
+.shot figcaption .cr{color:#1a8b4a}
+.shot figcaption .ar{color:#b9bec7}
+.miss{display:flex;align-items:center;justify-content:center;
+ color:#c2c7d0;font-size:12px;border:1px dashed #e8eaef;border-radius:5px}
+.none{color:#8f959e;font-size:13px}
+.files .dir,.fl .dir{color:#a8adb8}
+.fl{display:inline-block;white-space:nowrap;word-break:break-all}
+.fhead{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+ align-items:baseline;gap:7px;margin:14px 0 10px;
+ padding-top:18px;border-top:1px solid #f0f1f4;font-size:12.5px}
+.fhead>.fl{white-space:normal;overflow-wrap:anywhere}
+.fhead>.fl:last-child{justify-self:end;text-align:right}
+.fhead .dir{color:#a8adb8}
+.fhead b{font-weight:600;color:#1d2129;word-break:break-all}
+.fhead .to{color:#c2c7d0;text-align:center}
+.misslist{margin-top:30px;padding-top:14px;border-top:1px solid #e8eaef;
+ font-size:12px;color:#8f959e;line-height:2}
+.misslist b{font-weight:500;color:#4e5969;word-break:break-all}
+.misslist .mi{padding-left:14px;word-break:break-all}
+.misslist .mi .dir{color:#a8adb8}
+.misslist .mi b{font-weight:500;color:#3d4249}
+#lb{position:fixed;inset:0;z-index:999;display:none;background:rgba(15,17,21,.92);
+ /* 灯箱统一表面：面板底色/描边、控件底色、悬停底色，四处数值只在这里改 */
+ --lb-fill:rgba(16,18,23,.88);--lb-line:rgba(255,255,255,.16);
+ --lb-ctl:rgba(255,255,255,.08);--lb-hover:rgba(255,255,255,.16)}
+#lb.on{display:block}
+#lb .stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+ overflow:hidden;touch-action:none;-ms-touch-action:none}
+#lb .stage img{border-radius:4px;background:#fff;box-shadow:0 16px 60px rgba(0,0,0,.55);
+ will-change:transform;user-select:none;-webkit-user-drag:none;cursor:default;
+ touch-action:none;-ms-touch-action:none}
+#lb .cap{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:5;
+ max-width:calc(100% - 150px);padding:6px 14px;border-radius:18px;text-align:center;
+ background:var(--lb-fill);border:1px solid var(--lb-line);color:#eef0f4;font-size:12px;line-height:1.45;
+ pointer-events:none;overflow-wrap:anywhere;box-shadow:0 2px 12px rgba(0,0,0,.3)}
+#lb .grp{color:#aab1bd;font-size:11px}
+/* 灯箱底部：上一条/下一条对比结果，仅在结果多于一条时显示 */
+#lb .rnav{position:absolute;z-index:5;left:50%;bottom:56px;transform:translateX(-50%);
+ display:none;align-items:center;gap:5px;padding:4px 6px;border-radius:11px;
+ background:var(--lb-fill);border:1px solid var(--lb-line);box-shadow:0 4px 18px rgba(0,0,0,.35)}
+#lb .rnav.on{display:flex}
+#lb .rnav .rlab{color:#aeb5c1;font-size:11.5px;white-space:nowrap;padding:0 3px;user-select:none}
+#lb .rnav .rlab b{color:#eef0f4;font-weight:600;font-variant-numeric:tabular-nums}
+#lb .cap .cl{color:#ff8f83}
+#lb .cap .cr{color:#63d79a}
+#lb .cap .ar{color:#aab1bd}
+.cap b{color:#fff;font-weight:500}
+#lb .nav{position:absolute;z-index:3;top:50%;transform:translateY(-50%);width:44px;height:44px;
+ border:1px solid var(--lb-line);border-radius:50%;background:var(--lb-fill);color:#fff;
+ font-size:22px;line-height:1;cursor:pointer;opacity:.95;
+ box-shadow:0 2px 10px rgba(0,0,0,.28);transition:background .12s,opacity .12s}
+#lb .nav:hover{background:var(--lb-fill);border-color:rgba(255,255,255,.32);opacity:1}
+#lb .x{position:absolute;z-index:4;top:14px;right:16px;width:34px;height:34px;
+  border:1px solid var(--lb-line);border-radius:50%;background:var(--lb-fill);color:#fff;
+  font-size:16px;line-height:1;cursor:pointer;opacity:.95;
+  box-shadow:0 2px 10px rgba(0,0,0,.28);transition:background .12s,opacity .12s}
+#lb .x:hover{background:var(--lb-fill);border-color:rgba(255,255,255,.32);opacity:1}
+#lb .nav.prev{left:16px}
+#lb .nav.next{right:16px}

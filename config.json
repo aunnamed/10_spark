@@ -2,12 +2,16 @@
   "_说明": "功能模块配置文件。增减功能模块请编辑 modules 数组：id 唯一；entry 为脚本、web 为 Web 接口、page 为页面，均相对本文件；assets 为模块附带的样式/脚本/规则等文件，需列在此处才能随在线更新一起下载；version 为脚本版本号；enabled=false 可临时隐藏。修改后需重启 server.py 生效。server 与 update 两项属于本机设置，在线更新时会被保留。",
   "site_title": "图纸处理工具集",
   "site_subtitle": "PDF 与 BOM 批处理工具，全部在本机运行，文件不会上传到外部网络。",
-  "version": "1.21.31",
+  "version": "1.22.0",
   "core_files": [
     "server.py",
     "webcore.py",
     "transfer.py",
-    "lightbox.py",
+    "common/__init__.py",
+    "common/lightbox.py",
+    "common/lightbox.css",
+    "common/lightbox.html",
+    "common/lightbox.js",
     "web/home.html",
     "web/style.css",
     "web/complete.js"
@@ -49,11 +53,14 @@
       "id": "diffpdf",
       "name": "PDF 差异比对",
       "description": "比较两个 PDF，生成可批注的 HTML 差异报告。",
-      "version": "1.4.1",
+      "version": "1.4.2",
       "enabled": true,
       "entry": "diffpdf/diffpdf.py",
       "web": "diffpdf/web.py",
-      "page": "diffpdf/index.html"
+      "page": "diffpdf/index.html",
+      "assets": [
+        "diffpdf/report.html"
+      ]
     },
     {
       "id": "addtrialmark",
@@ -99,11 +106,16 @@
       "id": "diffbom",
       "name": "BOM 差异比对",
       "description": "比较 CSV 或 Excel BOM 的内容差异，生成 HTML 对比报告。",
-      "version": "1.9.3",
+      "version": "1.9.4",
       "enabled": true,
       "entry": "diffbom/diffbom.py",
       "web": "diffbom/web.py",
-      "page": "diffbom/index.html"
+      "page": "diffbom/index.html",
+      "assets": [
+        "diffbom/report.html",
+        "diffbom/report.css",
+        "diffbom/report.js"
+      ]
     },
     {
       "id": "clearbom",
@@ -123,21 +135,31 @@
       "id": "tolcal",
       "name": "尺寸链计算",
       "description": "读取 CSV 尺寸公差，计算极值法与 RSS 结果并生成 HTML 报告。",
-      "version": "1.5.7",
+      "version": "1.5.8",
       "enabled": true,
       "entry": "tolcal/tolcal.py",
       "web": "tolcal/web.py",
-      "page": "tolcal/index.html"
+      "page": "tolcal/index.html",
+      "assets": [
+        "tolcal/report.html",
+        "tolcal/chart.js"
+      ]
     },
     {
       "id": "commentpdf",
       "name": "PDF 批注",
       "description": "把 PDF 生成可批注的网页，批注后保存为 <原名>_annotated.pdf。",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "enabled": true,
       "entry": "commentpdf/commentpdf.py",
       "web": "commentpdf/web.py",
-      "page": "commentpdf/index.html"
+      "page": "commentpdf/index.html",
+      "assets": [
+        "commentpdf/report.html",
+        "commentpdf/report.css",
+        "commentpdf/save.js",
+        "commentpdf/page.html"
+      ]
     }
   ]
 }

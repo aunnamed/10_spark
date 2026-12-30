@@ -78,11 +78,11 @@ except ImportError:  # 旧版本只有 fitz
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-# 报告页样式与灯箱放在项目根目录，与 commentpdf 共用同一份
+# 报告页样式与灯箱放在仓库根目录的 common/，与 commentpdf 共用同一份
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
-from lightbox import CSS, LIGHTBOX  # noqa: E402
+from common.lightbox import CSS, LIGHTBOX  # noqa: E402
 
 # ---------------------------------------------------------------- 控制台编码
 
@@ -1608,14 +1608,25 @@ def _page_stats(reports: list[Report]) -> tuple[int, int]:
     return total_pages, diff_pages
 
 
+# 报告骨架：样式与灯箱在渲染时内联进去，输出仍是可单独拷走的单文件
+_REPORT_TEMPLATE = (Path(__file__).resolve().parent / "report.html").read_text(encoding="utf-8")
+
+
+def _render_report(title: str, content: str) -> str:
+    """把页面片段填进报告模板；__CONTENT__ 最后替换，避免正文里的同名文字被二次替换。"""
+    return (_REPORT_TEMPLATE
+            .replace("__TITLE__", esc(title))
+            .replace("__CSS__", CSS)
+            .replace("__LIGHTBOX__", LIGHTBOX)
+            .replace("__CONTENT__", content))
+
+
 def build_html(reports: list[Report], args: DiffOptions,
                missing: list[tuple[str, str]], mode: str) -> str:
     if mode == "files" and not reports:      # 单文件模式必然有一条结果，防御性检查
         raise RuntimeError("没有可比较的文件")
     grouped = mode in ("dirs", "csv")        # 每个文件单独一组，组内已有文件名
     parts: list[str] = []
-    parts.append('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">')
-    parts.append('<meta name="viewport" content="width=device-width,initial-scale=1">')
     if mode == "dirs":
         title = ("PDF 视觉对比" if args.basename_only
                  else f"{Path(args.a).name} ⇄ {Path(args.b).name}")
@@ -1623,7 +1634,6 @@ def build_html(reports: list[Report], args: DiffOptions,
         title = f"批量对比 {Path(args.files).name}"
     else:
         title = f"{Path(reports[0].file_a).name} ⇄ {Path(reports[0].file_b).name}"
-    parts.append(f"<title>{esc(title)}</title><style>{CSS}</style></head><body><div class='deck'>")
 
     # 顶部：目录对（目录模式）或文件对（单文件模式）；basename-only 不显示目录名
     if mode == "dirs":
@@ -1791,9 +1801,7 @@ def build_html(reports: list[Report], args: DiffOptions,
                          + f"<b>{esc(name)}</b></div>")
         parts.append("</div>")
 
-    parts.append("</div><script id='anno-store' type='application/json'>{}</script>"
-                 + LIGHTBOX + "</body></html>")
-    return "".join(parts)
+    return _render_report(title, "".join(parts))
 
 
 def build_json(reports: list[Report], args: DiffOptions,

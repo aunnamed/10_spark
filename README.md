@@ -71,7 +71,7 @@ python server.py --no-open       # 启动后不打开浏览器
 ```
 server.py          服务入口：路由、静态资源、模块加载、在线更新
 webcore.py         公共能力：文件/文件夹令牌、原生选择框、任务锁、输出捕获
-lightbox.py        报告页共享前端：样式与灯箱（含批注引擎）
+common/            跨模块共用：lightbox.py 与 lightbox.css / .html / .js（报告页样式与灯箱）
 config.json        站点、服务、更新与模块配置
 web/               共享前端资源（首页、样式、通用脚本）
 pdf2png/           PDF 转 PNG
@@ -88,7 +88,7 @@ temp/              运行时临时文件（不进 Git）
 reports/           默认差异报告输出目录（不进 Git）
 ```
 
-每个模块目录内包含：命令行核心脚本、`web.py`（页面接口）、`index.html`（页面）。
+每个模块目录内包含：命令行核心脚本、`web.py`（页面接口）、`index.html`（页面），以及报告模板/样式/脚本（如 `diffpdf/report.html`）。这些资源在生成报告时内联，输出仍是单文件。
 
 ## 开发说明
 

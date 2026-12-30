@@ -16,6 +16,18 @@ import typer
 HEADERS = ("名义值", "上偏差", "下偏差", "传递系数")
 ENCODINGS = ("utf-8-sig", "gbk", "gb18030", "utf-8", "big5")
 
+MODULE_DIR = Path(__file__).resolve().parent
+
+
+def _read_asset(name: str) -> str:
+    """读取模块目录下的报告模板资源；生成时整段内联，报告仍可单独拷走。"""
+    return (MODULE_DIR / name).read_text(encoding="utf-8")
+
+
+# 报告骨架与曲线绘制脚本
+REPORT_TEMPLATE = _read_asset("report.html")
+CHART_SCRIPT = _read_asset("chart.js")
+
 
 def _number(value, label: str, where: str) -> float:
     text = str(value).strip()
@@ -217,323 +229,6 @@ def unique_path(target: Path) -> Path:
         index += 1
 
 
-_REPORT_TEMPLATE = """<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>尺寸链计算报告</title>
-<style>
-:root {
-  --bg: #edf0f5;
-  --panel: #ffffff;
-  --text: #12233d;
-  --muted: #5d6c85;
-  --accent: #0b57c2;
-  --border: #d9e0ea;
-  --soft: #eef2f7;
-  --danger: #d3322c;
-}
-* { box-sizing: border-box; }
-html, body { height: 100%; }
-body {
-  margin: 0;
-  height: 100vh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  color: var(--text);
-  font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-.top {
-  flex: 0 0 auto;
-  padding: 18px 24px 14px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-}
-h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
-.sub { margin: 4px 0 10px; color: var(--muted); font-size: 13px; }
-.chart-box { position: relative; }
-canvas { display: block; width: 100%; height: clamp(180px, 30vh, 300px); }
-.tip {
-  position: absolute;
-  max-width: calc(100% - 16px);
-  padding: 6px 10px;
-  border-radius: 7px;
-  background: #12233d;
-  color: #fff;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: nowrap;
-  pointer-events: none;
-  z-index: 5;
-  box-shadow: 0 6px 18px rgb(18 35 61 / 25%);
-}
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-}
-.stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.stat {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 12px;
-  background: var(--soft);
-  border-radius: 8px;
-}
-.stat span { color: var(--muted); font-size: 13px; }
-.stat strong { font-family: "Cascadia Mono", Consolas, monospace; font-size: 18px; }
-.body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: 18px 24px 28px;
-}
-.body .panel { padding: 16px 18px; }
-.body h2 { margin: 0 0 12px; font-size: 15px; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: right; }
-th:first-child, td:first-child, th:nth-child(2), td:nth-child(2), th:nth-child(7), td:nth-child(7) { text-align: left; }
-th { color: var(--muted); font-weight: 600; white-space: nowrap; }
-tbody tr:last-child td { border-bottom: 0; }
-.type-add { color: var(--accent); }
-.type-sub { color: var(--danger); }
-@media (max-width: 820px) {
-  .top { padding: 14px 16px; }
-  .body { padding: 14px 16px 24px; }
-  .stats { grid-template-columns: minmax(0, 1fr); }
-}
-</style>
-</head>
-<body>
-<header class="top">
-  <section>
-    <h1>尺寸链计算报告</h1>
-    <p class="sub">共 __COUNT__ 个尺寸 · RSS 正态分布（±3σ）</p>
-    <div class="chart-box">
-      <canvas id="chart"></canvas>
-      <div class="tip" id="tip" hidden></div>
-    </div>
-  </section>
-  <div class="stats">
-    <div class="stat"><span>平均值</span><strong>__MEAN__</strong></div>
-    <div class="stat"><span>最大值</span><strong>__MAX__</strong></div>
-    <div class="stat"><span>最小值</span><strong>__MIN__</strong></div>
-  </div>
-</header>
-<div class="body">
-  <section class="panel">
-    <h2>尺寸与传递系数</h2>
-    <table>
-      <thead>
-        <tr><th>序号</th><th>名称</th><th>名义值</th><th>上偏差</th><th>下偏差</th><th>传递系数</th><th>类型</th><th>平均值</th><th>最大值</th><th>最小值</th></tr>
-      </thead>
-      <tbody>__ROWS__</tbody>
-    </table>
-  </section>
-</div>
-<script>
-const CHART = __CHART_DATA__;
-__CHART_SCRIPT__
-createChart(document.getElementById('chart'), document.getElementById('tip')).data = CHART;
-</script>
-</body>
-</html>
-"""
-
-_CHART_SCRIPT = r"""
-function formatValue(value) {
-  if (!Number.isFinite(value)) return '—';
-  return Number(value.toPrecision(6)).toString();
-}
-
-function createChart(canvas, tooltip) {
-  const ctx = canvas.getContext('2d');
-  let chart = null;
-  let hover = null;
-
-  function density(x) {
-    if (!chart || !(chart.sigma > 0)) return null;
-    const z = (x - chart.mean) / chart.sigma;
-    return Math.exp(-0.5 * z * z) / (chart.sigma * Math.sqrt(2 * Math.PI));
-  }
-
-  function draw() {
-    const width = canvas.clientWidth || 720;
-    const height = canvas.clientHeight || 300;
-    const dpr = window.devicePixelRatio || 1;
-    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, height);
-    if (!chart) {
-      ctx.fillStyle = '#5d6c85';
-      ctx.font = '13px "Microsoft YaHei", sans-serif';
-      ctx.fillText('计算后显示 RSS 正态分布曲线', 16, height / 2);
-      return;
-    }
-
-    const pad = { left: 54, right: 14, top: 18, bottom: 32 };
-    const plotW = Math.max(10, width - pad.left - pad.right);
-    const plotH = Math.max(10, height - pad.top - pad.bottom);
-    const x0 = chart.x_min;
-    const x1 = chart.x_max;
-    const span = x1 - x0 || 1;
-    const peak = chart.sigma > 0 ? 1 / (chart.sigma * Math.sqrt(2 * Math.PI)) : 1;
-    const X = (x) => (chart.sigma > 0 ? pad.left + ((x - x0) / span) * plotW : pad.left + plotW / 2);
-    const Y = (y) => pad.top + plotH - (Math.max(0, y) / peak) * plotH * 0.92;
-
-    ctx.strokeStyle = '#d9e0ea';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(pad.left, pad.top);
-    ctx.lineTo(pad.left, pad.top + plotH);
-    ctx.lineTo(pad.left + plotW, pad.top + plotH);
-    ctx.stroke();
-
-    if (chart.sigma > 0) {
-      const low = chart.mean - 3 * chart.sigma;
-      const high = chart.mean + 3 * chart.sigma;
-      ctx.beginPath();
-      for (let i = 0; i <= 120; i++) {
-        const x = low + ((high - low) * i) / 120;
-        const px = X(x);
-        const py = Y(density(x));
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.lineTo(X(high), pad.top + plotH);
-      ctx.lineTo(X(low), pad.top + plotH);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(11, 87, 194, 0.10)';
-      ctx.fill();
-
-      ctx.beginPath();
-      for (let i = 0; i <= 240; i++) {
-        const x = x0 + (span * i) / 240;
-        const px = X(x);
-        const py = Y(density(x));
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = '#0b57c2';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.save();
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = '#8aa4c8';
-      [low, high].forEach((x) => {
-        ctx.beginPath();
-        ctx.moveTo(X(x), pad.top);
-        ctx.lineTo(X(x), pad.top + plotH);
-        ctx.stroke();
-      });
-      ctx.restore();
-    } else {
-      const px = X(chart.mean);
-      ctx.strokeStyle = '#0b57c2';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(px, pad.top);
-      ctx.lineTo(px, pad.top + plotH);
-      ctx.stroke();
-      ctx.fillStyle = '#5d6c85';
-      ctx.font = '12px "Microsoft YaHei", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText('公差为 0', pad.left + 8, pad.top + 16);
-    }
-
-    ctx.strokeStyle = '#d3322c';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(X(chart.mean), pad.top);
-    ctx.lineTo(X(chart.mean), pad.top + plotH);
-    ctx.stroke();
-
-    ctx.fillStyle = '#5d6c85';
-    ctx.font = '11px "Microsoft YaHei", sans-serif';
-    ctx.textAlign = 'center';
-    [[x0, pad.left], [chart.mean, X(chart.mean)], [x1, pad.left + plotW]].forEach(([value, px]) => {
-      const left = Math.min(pad.left + plotW, Math.max(pad.left, px));
-      ctx.fillText(formatValue(value), left, pad.top + plotH + 18);
-    });
-
-    if (hover !== null) {
-      const x = Math.min(x1, Math.max(x0, hover));
-      const px = X(x);
-      ctx.strokeStyle = 'rgba(18, 35, 61, 0.55)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(px, pad.top);
-      ctx.lineTo(px, pad.top + plotH);
-      ctx.stroke();
-      const d = density(x);
-      if (d !== null) {
-        const py = Y(d);
-        ctx.beginPath();
-        ctx.arc(px, py, 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#0b57c2';
-        ctx.fill();
-      }
-    }
-  }
-
-  function showTip(event) {
-    if (!chart) return;
-    const rect = canvas.getBoundingClientRect();
-    const width = canvas.clientWidth || rect.width;
-    const height = canvas.clientHeight || rect.height;
-    const padLeft = 54;
-    const padRight = 14;
-    const plotW = Math.max(10, width - padLeft - padRight);
-    const ratio = (event.clientX - rect.left - padLeft) / plotW;
-    if (ratio < 0 || ratio > 1) { hideTip(); return; }
-    const x = chart.x_min + ratio * (chart.x_max - chart.x_min);
-    const d = density(x);
-    hover = x;
-    tooltip.hidden = false;
-    tooltip.textContent = '尺寸 ' + formatValue(x) + ' · 概率密度 ' + (d === null ? '—' : formatValue(d));
-    tooltip.style.left = Math.max(8, Math.min(width - 220, event.clientX - rect.left + 12)) + 'px';
-    tooltip.style.top = Math.max(6, Math.min(height - 34, event.clientY - rect.top - 32)) + 'px';
-    draw();
-  }
-
-  function hideTip() {
-    hover = null;
-    tooltip.hidden = true;
-    draw();
-  }
-
-  canvas.addEventListener('mousemove', showTip);
-  canvas.addEventListener('mouseleave', hideTip);
-  if (window.ResizeObserver) new ResizeObserver(draw).observe(canvas);
-  else window.addEventListener('resize', draw);
-
-  return {
-    set data(value) {
-      chart = value;
-      hideTip();
-      draw();
-    },
-    draw,
-  };
-}
-"""
-
-
 def build_html(result: dict) -> str:
     """生成单文件 HTML 报告：顶部固定曲线与极值摘要，下方为尺寸表。"""
     total = result["total"]
@@ -556,16 +251,15 @@ def build_html(result: dict) -> str:
             "</tr>"
         )
     chart = json.dumps(chart_data(result), ensure_ascii=False)
-    return (
-        _REPORT_TEMPLATE
-        .replace("__COUNT__", str(result["count"]))
-        .replace("__MEAN__", _fmt(total["mean"]))
-        .replace("__MAX__", _fmt(total["max"]))
-        .replace("__MIN__", _fmt(total["min"]))
-        .replace("__ROWS__", "".join(rows))
-        .replace("__CHART_SCRIPT__", _CHART_SCRIPT)
-        .replace("__CHART_DATA__", chart)
-    )
+    # __ROWS__ 最后替换：尺寸名由用户填写，避免其中的文字被当成占位符
+    return (REPORT_TEMPLATE
+            .replace("__COUNT__", str(result["count"]))
+            .replace("__MEAN__", _fmt(total["mean"]))
+            .replace("__MAX__", _fmt(total["max"]))
+            .replace("__MIN__", _fmt(total["min"]))
+            .replace("__CHART_SCRIPT__", CHART_SCRIPT)
+            .replace("__CHART_DATA__", chart)
+            .replace("__ROWS__", "".join(rows)))
 
 
 def write_template(target: Path) -> Path:
