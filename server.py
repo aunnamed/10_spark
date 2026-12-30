@@ -254,6 +254,12 @@ def _sync_manifest(config: dict) -> dict:
             safe = _safe_relative(module.get(key, ""))
             if safe:
                 files.append(safe)
+        # 模块自带的附属文件（样式、脚本、规则、帮助文档）不在 entry/web/page 里，
+        # 必须由 assets 显式声明，否则在线更新后这些文件仍是旧的甚至缺失
+        for rel in module.get("assets") or []:
+            safe = _safe_relative(rel)
+            if safe:
+                files.append(safe)
     # 去重并保持顺序
     return {"files": list(dict.fromkeys(files))}
 

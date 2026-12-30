@@ -138,33 +138,43 @@ def _contribution(dim: dict, index) -> dict:
     }
 
 
+def _snap(value: float, scale: float) -> float:
+    """把浮点残差归零：合并环有正有负时，精确结果可能残留 1e-16 量级的噪声。"""
+    return 0.0 if abs(value) < 1e-12 * max(1.0, scale) else value
+
+
 def calculate(rows) -> dict:
     """计算极值法平均/最大/最小与 RSS 均值、σ、±3σ 上下限。"""
     dimensions = normalise_rows(rows)
     items = []
-    mean = 0.0
-    minimum = 0.0
-    maximum = 0.0
-    variance = 0.0
+    means = []
+    minimums = []
+    maximums = []
+    squares = []
     for index, dim in enumerate(dimensions, start=1):
         item = _contribution(dim, index)
         items.append(item)
-        mean += item["mean"]
-        minimum += item["min"]
-        maximum += item["max"]
-        variance += (dim["coef"] * (dim["upper"] - dim["lower"]) / 6) ** 2
+        means.append(item["mean"])
+        minimums.append(item["min"])
+        maximums.append(item["max"])
+        squares.append((dim["coef"] * (dim["upper"] - dim["lower"]) / 6) ** 2)
 
-    sigma = math.sqrt(variance)
+    # fsum 先做精确求和，再按量级把 1e-16 级的残差清成 0，避免页面显示 -2.22e-16
+    mean = math.fsum(means)
+    minimum = math.fsum(minimums)
+    maximum = math.fsum(maximums)
+    sigma = math.sqrt(math.fsum(squares))
+    scale = max(abs(mean), abs(minimum), abs(maximum))
     return {
         "count": len(dimensions),
         "items": items,
         "total": {
-            "mean": mean,
-            "min": minimum,
-            "max": maximum,
+            "mean": _snap(mean, scale),
+            "min": _snap(minimum, scale),
+            "max": _snap(maximum, scale),
             "rss_sigma": sigma,
-            "rss_min": mean - 3 * sigma,
-            "rss_max": mean + 3 * sigma,
+            "rss_min": _snap(mean - 3 * sigma, scale),
+            "rss_max": _snap(mean + 3 * sigma, scale),
         },
     }
 
@@ -174,7 +184,7 @@ def chart_data(result: dict) -> dict:
     total = result["total"]
     mean = total["mean"]
     sigma = total["rss_sigma"]
-    span = 4 * sigma if sigma > 0 else 0.0
+    span = 5 * sigma if sigma > 0 else 0.0
     return {
         "mean": mean,
         "sigma": sigma,

@@ -15,6 +15,7 @@
 | **diffbom** | 比较两个 CSV 或 Excel BOM 文件的内容差异，生成可在浏览器打开的 HTML 对比报告。 |
 | **clearbom** | 按层级规则删除 BOM 中的行，另存为 `<原名>_clear`。 |
 | **tolcal** | 读取 CSV 尺寸公差，计算极值法与 RSS 结果并生成 HTML 报告。 |
+| **commentpdf** | 把 PDF 生成可批注的网页（方框、圆、箭头、铅笔、文字），批注后保存为 `<原名>_annotated.pdf`。 |
 
 ## 环境要求
 
@@ -70,6 +71,7 @@ python server.py --no-open       # 启动后不打开浏览器
 ```
 server.py          服务入口：路由、静态资源、模块加载、在线更新
 webcore.py         公共能力：文件/文件夹令牌、原生选择框、任务锁、输出捕获
+lightbox.py        报告页共享前端：样式与灯箱（含批注引擎）
 config.json        站点、服务、更新与模块配置
 web/               共享前端资源（首页、样式、通用脚本）
 pdf2png/           PDF 转 PNG
@@ -81,6 +83,7 @@ mkbom/             BOM 汇总
 diffbom/           BOM 内容差异比对
 clearbom/          BOM 按层级清理
 tolcal/            尺寸链计算
+commentpdf/        PDF 批注并写回 PDF
 temp/              运行时临时文件（不进 Git）
 reports/           默认差异报告输出目录（不进 Git）
 ```

@@ -25,6 +25,7 @@ python server.py --no-open      # 不自动打开浏览器
 ```
 server.py          唯一入口：路由、静态资源、模块加载、在线更新
 webcore.py         公共能力：文件/文件夹令牌、原生选择框、任务锁、输出捕获、打开文件夹
+lightbox.py        报告页共享前端：样式与灯箱（含批注引擎），diffpdf 与 commentpdf 共用
 config.json        站点信息、服务设置、更新源、模块清单
 web/               共享前端：home.html、style.css、complete.js
 pdf2png/           模块：核心脚本 + web.py + index.html
@@ -39,7 +40,7 @@ mkbom/
 
 新增或修改模块时遵守以下约定：
 
-1. `config.json` 的 `modules` 中声明：`id`、`name`、`description`、`version`、`entry`、`web`、`page`，改功能后同步提升 `version`；`enabled: false` 可临时停用。
+1. `config.json` 的 `modules` 中声明：`id`、`name`、`description`、`version`、`entry`、`web`、`page`，改功能后同步提升 `version`；`enabled: false` 可临时停用。模块目录里除这三个文件外还有规则、帮助文档等附属文件（如 `clearbom/rules.json`），必须写进该模块的 `assets` 数组，否则在线更新不会下载它们；能随脚本一起写在 `.py` 里的样式/脚本（如 diffpdf、commentpdf 的内联写法）优先内联，避免多一个需要同步的文件。
 2. `web.py` 暴露统一入口：
 
    ```python
@@ -73,6 +74,8 @@ mkbom/
 | `showProgress()` / `hideProgress()` | 顶部加载进度条 |
 
 约定：每个主处理请求开始前调用 `showProgress()`，并在 `finally` 中调用 `hideProgress()`，避免异常后进度条残留。
+
+报告页若要复用 diffpdf 的排版与灯箱，脚本里 `from lightbox import CSS, LIGHTBOX`，按 diffpdf 的 `.pg` / `.shot` / `img.zm`（含 `data-gal`、`data-w`、`data-h`）结构输出图片即可；要换保存动作或文案时，在引入 LIGHTBOX 之前设置 `window.LB_SAVE` / `window.LB_FAB` / `window.LB_HINT` / `window.LB_DRAFT_KEY`（见 lightbox.py 开头说明）。
 
 ## UI 规范
 
@@ -108,5 +111,5 @@ node --check web/complete.js
 
 ## 其他注意
 
-- 在线更新源配置在 `config.json` 的 `update.remote_base_url`，支持 HTTP 服务地址或共享目录；更新只覆盖 `core_files` 与各模块声明的文件，并保留本机 `server`、`update` 设置。
+- 在线更新源配置在 `config.json` 的 `update.remote_base_url`，支持 HTTP 服务地址或共享目录；更新只覆盖 `core_files` 与各模块声明的 `entry`/`web`/`page`/`assets` 文件，并保留本机 `server`、`update` 设置。
 - 新增文件后检查是否应加入 `.gitignore`（临时产物、报告、压缩包均不入库）。

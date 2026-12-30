@@ -24,7 +24,7 @@
 .help:hover { text-decoration: underline; }
 .cb-head h2 { margin: 0; font-size: 15px; }
 .cb-head span { color: var(--muted); font-size: 13px; }
-.cb-table { min-width: 660px; }
+.cb-table { min-width: 840px; }
 .cb-table th {
   position: sticky;
   top: 0;
@@ -47,11 +47,13 @@
   border-radius: 7px;
   outline: none;
 }
+select.cell-input { padding: 0 6px; }
 .cell-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgb(11 87 194 / 15%); }
-.cb-col { width: 96px; }
+.cb-col { width: 88px; }
 .cb-col .cell-input { text-align: center; }
-.cb-mode { width: 108px; }
-.cb-mode .cell-input { text-align: center; font-family: var(--mono); }
+.cb-group { width: 72px; }
+.cb-group .cell-input { text-align: center; }
+.cb-mode { width: 210px; }
 .cb-action { width: 52px; text-align: center; }
 .row-icon {
   display: inline-flex;
@@ -119,14 +121,15 @@
         <thead>
           <tr>
             <th class="cb-col" title="Excel 列字母，例如 E 表示第 5 列">列</th>
-            <th title="正则表达式，按列号所在的单元格文字匹配">匹配正则</th>
-            <th class="cb-mode" title="-S 删除本行和所有子行；-s 只删除本行的子行；-F 删除父行和所有子行；-f 只删除父行的所有子行">参数</th>
+            <th title="正则表达式，按列表头所在列的文字匹配">匹配正则</th>
+            <th class="cb-group" title="条件编组，默认 0。0 组内各条件按“或”匹配；其他组内一行需同时满足全部条件">组</th>
+            <th class="cb-mode" title="Self+Children 删除本行和所有子行；Only Children 只删除本行的子行；Parent+Parent's Children 删除父行和所有子行；Only Parent's Children 只删除父行的所有子行">删除方式</th>
             <th class="cb-action"></th>
           </tr>
         </thead>
         <tbody id="ruleRows">
           <tr class="cb-add-row" id="addRow">
-            <td colspan="3"></td>
+            <td colspan="4"></td>
             <td class="cb-action">
               <button class="row-icon row-icon-add" id="addBtn" type="button" title="添加规则">+</button>
             </td>
@@ -157,6 +160,12 @@ const pathInput = $('path');
 const status = $('status');
 const runBtn = $('runBtn');
 let openFolderToken = '';
+const MODE_OPTIONS = [
+  ['S', 'Self+Children'],
+  ['s', 'Only Children'],
+  ['F', "Parent+Parent's Children"],
+  ['f', "Only Parent's Children"],
+];
 
 function makeInput(field, placeholder, kind) {
   const input = document.createElement('input');
@@ -167,6 +176,20 @@ function makeInput(field, placeholder, kind) {
   input.autocomplete = 'off';
   input.spellcheck = false;
   return input;
+}
+
+function makeModeSelect(mode) {
+  const select = document.createElement('select');
+  select.className = 'cell-input';
+  select.dataset.field = 'mode';
+  MODE_OPTIONS.forEach(([value, label]) => {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    select.appendChild(option);
+  });
+  select.value = mode && MODE_OPTIONS.some(([value]) => value === mode) ? mode : 'S';
+  return select;
 }
 
 function appendRule(rule) {
@@ -184,17 +207,24 @@ function appendRule(rule) {
   patternCell.appendChild(patternInput);
   tr.appendChild(patternCell);
 
+  const groupCell = document.createElement('td');
+  groupCell.className = 'cb-group';
+  const groupInput = makeInput('group', '0', 'number');
+  groupInput.min = '0';
+  groupInput.step = '1';
+  groupCell.appendChild(groupInput);
+  tr.appendChild(groupCell);
+
   const modeCell = document.createElement('td');
   modeCell.className = 'cb-mode';
-  const modeInput = makeInput('mode', '-S');
-  modeInput.maxLength = 2;
-  modeCell.appendChild(modeInput);
+  const modeSelect = makeModeSelect(rule && rule.mode);
+  modeCell.appendChild(modeSelect);
   tr.appendChild(modeCell);
 
   if (rule) {
     columnInput.value = rule.column || '';
     patternInput.value = rule.pattern || '';
-    if (rule.mode) modeInput.value = '-' + rule.mode;
+    groupInput.value = String(rule.group === undefined || rule.group === null ? 0 : rule.group);
   }
 
   const actionCell = document.createElement('td');
@@ -244,21 +274,26 @@ function readRules() {
   for (const row of rows) {
     const column = row.querySelector('[data-field="column"]').value.trim();
     const pattern = row.querySelector('[data-field="pattern"]').value;
-    const mode = row.querySelector('[data-field="mode"]').value.trim().replace(/^-/, '');
-    if (!column && !pattern.trim() && !mode) continue;  // 整行为空
+    const groupText = row.querySelector('[data-field="group"]').value.trim();
+    const mode = row.querySelector('[data-field="mode"]').value;
+    if (!column && !pattern.trim()) continue;  // 整行为空
     if (!/^[A-Za-z]{1,3}$/.test(column)) {
       throw new Error('列请填写 Excel 列字母，例如 E。');
     }
     if (!pattern.trim()) {
       throw new Error('请填写匹配正则表达式。');
     }
-    if (!['S', 's', 'F', 'f'].includes(mode)) {
-      throw new Error('参数请填写 -S、-s、-F 或 -f 之一，不能组合使用。');
+    if (groupText !== '' && !/^\d+$/.test(groupText)) {
+      throw new Error('编组请填写非负整数，例如 0。');
+    }
+    if (!MODE_OPTIONS.some(([value]) => value === mode)) {
+      throw new Error('请选择删除方式。');
     }
     rules.push({
       column: column.toUpperCase(),
       pattern,
       mode,
+      group: groupText === '' ? 0 : Number(groupText),
     });
   }
   if (!rules.length) throw new Error('请至少添加一条规则。');

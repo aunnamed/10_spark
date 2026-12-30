@@ -66,6 +66,7 @@ main {
 }
 .tol-stat span, .tol-limit span { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .tol-stat strong { font-family: var(--mono); font-size: 15px; }
+.tol-stat strong.out-of-limit { color: var(--danger); }
 .limit-input {
   width: 72px;
   height: 26px;
@@ -191,7 +192,7 @@ main {
 <main>
   <section class="panel tol-stage">
     <div class="tol-chart-block">
-      <h2>RSS 正态分布（±3σ）</h2>
+      <h2>正态分布与 1.5σ 改进曲线</h2>
       <div class="tol-chart-box">
         <canvas id="chart"></canvas>
         <div class="tol-tip" id="tip" hidden></div>
@@ -254,6 +255,7 @@ main {
 const $ = (id) => document.getElementById(id);
 const status = $('status');
 let openFolderToken = '';
+let latestResult = null;
 
 function formatValue(value) {
   if (!Number.isFinite(value)) return '—';
@@ -285,15 +287,29 @@ function createChart(canvas, tooltip) {
     return { x0, x1 };
   }
 
-  function density(x) {
-    if (!chart || !(chart.sigma > 0)) return null;
-    const z = (x - chart.mean) / chart.sigma;
-    return Math.exp(-0.5 * z * z) / (chart.sigma * Math.sqrt(2 * Math.PI));
+  function curveSpecs() {
+    if (!chart || !(chart.sigma > 0)) return [];
+    return [
+      {
+        name: '标准', sigma: chart.sigma, boundary: 3,
+        color: '#0b57c2', fill: 'rgba(11, 87, 194, 0.20)', probabilityOffset: 14,
+      },
+      {
+        name: '改进', sigma: chart.sigma * 1.5, boundary: 4.5,
+        color: '#d97706', fill: 'rgba(217, 119, 6, 0.20)', probabilityOffset: 36,
+      },
+    ];
   }
 
-  function normalCdf(x) {
-    if (!(chart.sigma > 0)) return 0;
-    const z = (x - chart.mean) / chart.sigma;
+  function density(x, sigma) {
+    if (!(sigma > 0)) return null;
+    const z = (x - chart.mean) / sigma;
+    return Math.exp(-0.5 * z * z) / (sigma * Math.sqrt(2 * Math.PI));
+  }
+
+  function normalCdf(x, sigma) {
+    if (!(sigma > 0)) return 0;
+    const z = (x - chart.mean) / sigma;
     const t = 1 / (1 + 0.2316419 * Math.abs(z));
     const d = 0.3989423 * Math.exp(-0.5 * z * z);
     const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
@@ -313,17 +329,19 @@ function createChart(canvas, tooltip) {
     if (!chart) {
       ctx.fillStyle = '#5d6c85';
       ctx.font = '13px "Microsoft YaHei", sans-serif';
-      ctx.fillText('计算后显示 RSS 正态分布曲线', 16, height / 2);
+      ctx.fillText('计算后显示正态分布与 1.5σ 改进曲线', 16, height / 2);
       return;
     }
 
-    const pad = { left: 54, right: 14, top: 18, bottom: 32 };
+    const pad = { left: 54, right: 14, top: 18, bottom: 48 };
     const plotW = Math.max(10, width - pad.left - pad.right);
     const plotH = Math.max(10, height - pad.top - pad.bottom);
+    const baseline = pad.top + plotH;
     const range = viewRange();
     const x0 = range.x0;
     const x1 = range.x1;
     const span = x1 - x0 || 1;
+    const curves = curveSpecs();
     const peak = chart.sigma > 0 ? 1 / (chart.sigma * Math.sqrt(2 * Math.PI)) : 1;
     const X = (x) => (chart.sigma > 0 ? pad.left + ((x - x0) / span) * plotW : pad.left + plotW / 2);
     const Y = (y) => pad.top + plotH - (Math.max(0, y) / peak) * plotH * 0.92;
@@ -332,69 +350,59 @@ function createChart(canvas, tooltip) {
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(pad.left, pad.top);
-    ctx.lineTo(pad.left, pad.top + plotH);
-    ctx.lineTo(pad.left + plotW, pad.top + plotH);
+    ctx.lineTo(pad.left, baseline);
+    ctx.lineTo(pad.left + plotW, baseline);
     ctx.stroke();
 
-    if (chart.sigma > 0) {
-      const low = chart.mean - 3 * chart.sigma;
-      const high = chart.mean + 3 * chart.sigma;
-      ctx.beginPath();
-      for (let i = 0; i <= 120; i++) {
-        const x = low + ((high - low) * i) / 120;
-        const px = X(x);
-        const py = Y(density(x));
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.lineTo(X(high), pad.top + plotH);
-      ctx.lineTo(X(low), pad.top + plotH);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(11, 87, 194, 0.10)';
-      ctx.fill();
-
+    if (curves.length) {
       if (hasLimits()) {
         const left = Math.max(limits.min, x0);
         const right = Math.min(limits.max, x1);
         if (right > left) {
-          ctx.beginPath();
-          for (let i = 0; i <= 100; i++) {
-            const x = left + ((right - left) * i) / 100;
-            const px = X(x);
-            const py = Y(density(x));
-            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-          }
-          ctx.lineTo(X(right), pad.top + plotH);
-          ctx.lineTo(X(left), pad.top + plotH);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(31, 157, 85, 0.20)';
-          ctx.fill();
+          curves.forEach((curve) => {
+            ctx.beginPath();
+            for (let i = 0; i <= 140; i++) {
+              const x = left + ((right - left) * i) / 140;
+              const px = X(x);
+              const py = Y(density(x, curve.sigma));
+              if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+            }
+            ctx.lineTo(X(right), baseline);
+            ctx.lineTo(X(left), baseline);
+            ctx.closePath();
+            ctx.fillStyle = curve.fill;
+            ctx.fill();
+          });
         }
       }
 
-      ctx.beginPath();
-      for (let i = 0; i <= 240; i++) {
-        const x = x0 + (span * i) / 240;
-        const px = X(x);
-        const py = Y(density(x));
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = '#0b57c2';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = '#b9c7da';
-      ctx.lineWidth = 1;
-      for (let k = -3; k <= 3; k++) {
-        if (k === 0) continue;
-        const x = chart.mean + k * chart.sigma;
+      curves.slice().reverse().forEach((curve) => {
         ctx.beginPath();
-        ctx.moveTo(X(x), pad.top);
-        ctx.lineTo(X(x), pad.top + plotH);
+        for (let i = 0; i <= 280; i++) {
+          const x = x0 + (span * i) / 280;
+          const px = X(x);
+          const py = Y(density(x, curve.sigma));
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = curve.color;
+        ctx.lineWidth = 2;
         ctx.stroke();
-      }
-      ctx.restore();
+      });
+
+      curves.forEach((curve) => {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = curve.color;
+        ctx.lineWidth = 1;
+        [-1, 1].forEach((sign) => {
+          const x = chart.mean + sign * curve.boundary * chart.sigma;
+          ctx.beginPath();
+          ctx.moveTo(X(x), pad.top);
+          ctx.lineTo(X(x), baseline);
+          ctx.stroke();
+        });
+        ctx.restore();
+      });
 
       if (hasLimits()) {
         ctx.save();
@@ -403,22 +411,10 @@ function createChart(canvas, tooltip) {
         [limits.min, limits.max].forEach((x) => {
           ctx.beginPath();
           ctx.moveTo(X(x), pad.top);
-          ctx.lineTo(X(x), pad.top + plotH);
+          ctx.lineTo(X(x), baseline);
           ctx.stroke();
         });
         ctx.restore();
-
-        const probability = Math.max(0, Math.min(1, normalCdf(limits.max) - normalCdf(limits.min)));
-        const label = '概率 ' + (probability * 100).toFixed(3) + '%';
-        const cx = X((limits.min + limits.max) / 2);
-        const cy = pad.top + plotH - 14;
-        ctx.font = '12px "Microsoft YaHei", sans-serif';
-        ctx.textAlign = 'center';
-        const textWidth = ctx.measureText(label).width;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.86)';
-        ctx.fillRect(cx - textWidth / 2 - 5, cy - 12, textWidth + 10, 18);
-        ctx.fillStyle = '#157a43';
-        ctx.fillText(label, cx, cy);
       }
     } else {
       const px = X(chart.mean);
@@ -426,7 +422,7 @@ function createChart(canvas, tooltip) {
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(px, pad.top);
-      ctx.lineTo(px, pad.top + plotH);
+      ctx.lineTo(px, baseline);
       ctx.stroke();
       ctx.fillStyle = '#5d6c85';
       ctx.font = '12px "Microsoft YaHei", sans-serif';
@@ -438,23 +434,45 @@ function createChart(canvas, tooltip) {
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(X(chart.mean), pad.top);
-    ctx.lineTo(X(chart.mean), pad.top + plotH);
+    ctx.lineTo(X(chart.mean), baseline);
     ctx.stroke();
 
-    ctx.fillStyle = '#5d6c85';
+    function axisLabel(text, value, y, color) {
+      const rawX = X(value);
+      const px = Math.min(pad.left + plotW, Math.max(pad.left, rawX));
+      ctx.fillStyle = color;
+      ctx.textAlign = px <= pad.left + 1 ? 'left' : (px >= pad.left + plotW - 1 ? 'right' : 'center');
+      ctx.fillText(text, px, y);
+    }
+
     ctx.font = '10.5px "Microsoft YaHei", sans-serif';
-    ctx.textAlign = 'center';
-    if (chart.sigma > 0) {
-      for (let k = -3; k <= 3; k++) {
-        const value = chart.mean + k * chart.sigma;
-        const px = pad.left + ((value - x0) / span) * plotW;
-        if (px < pad.left - 1 || px > pad.left + plotW + 1) continue;
-        const name = k === -1 ? '-σ' : k === 1 ? '+σ' : k + 'σ';
-        const label = k === 0 ? 'μ=' + formatChart(value) : formatChart(value) + '(' + name + ')';
-        ctx.fillText(label, Math.min(pad.left + plotW, Math.max(pad.left, px)), pad.top + plotH + 18);
-      }
-    } else {
-      ctx.fillText('μ=' + formatChart(chart.mean), X(chart.mean), pad.top + plotH + 18);
+    axisLabel(formatChart(chart.mean), chart.mean, baseline + 17, '#5d6c85');
+    curves.forEach((curve) => {
+      [-1, 1].forEach((sign) => {
+        const value = chart.mean + sign * curve.boundary * chart.sigma;
+        const suffix = (sign < 0 ? '-' : '+') + curve.boundary + 'σ';
+        const y = baseline + (curve.name === '标准' ? 17 : 32);
+        axisLabel(formatChart(value) + '(' + suffix + ')', value, y, curve.color);
+      });
+    });
+
+    if (hasLimits()) {
+      curves.forEach((curve) => {
+        const probability = Math.max(0, Math.min(1,
+          normalCdf(limits.max, curve.sigma) - normalCdf(limits.min, curve.sigma)));
+        const label = curve.name + '合格 ' + (probability * 100).toFixed(3) + '%';
+        const cy = baseline - curve.probabilityOffset;
+        ctx.font = '12px "Microsoft YaHei", sans-serif';
+        ctx.textAlign = 'center';
+        const textWidth = ctx.measureText(label).width;
+        const half = textWidth / 2 + 5;
+        const rawCenter = X((limits.min + limits.max) / 2);
+        const cx = Math.min(pad.left + plotW - half, Math.max(pad.left + half, rawCenter));
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
+        ctx.fillRect(cx - half, cy - 12, half * 2, 18);
+        ctx.fillStyle = curve.color;
+        ctx.fillText(label, cx, cy);
+      });
     }
 
     if (hover !== null) {
@@ -464,16 +482,16 @@ function createChart(canvas, tooltip) {
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(px, pad.top);
-      ctx.lineTo(px, pad.top + plotH);
+      ctx.lineTo(px, baseline);
       ctx.stroke();
-      const d = density(x);
-      if (d !== null) {
-        const py = Y(d);
+      curves.forEach((curve) => {
+        const d = density(x, curve.sigma);
+        if (d === null) return;
         ctx.beginPath();
-        ctx.arc(px, py, 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#0b57c2';
+        ctx.arc(px, Y(d), 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = curve.color;
         ctx.fill();
-      }
+      });
     }
   }
 
@@ -489,11 +507,13 @@ function createChart(canvas, tooltip) {
     const ratio = (event.clientX - rect.left - padLeft) / plotW;
     if (ratio < 0 || ratio > 1) { hideTip(); return; }
     const x = range.x0 + ratio * (range.x1 - range.x0);
-    const d = density(x);
     hover = x;
     tooltip.hidden = false;
-    tooltip.textContent = '尺寸 ' + formatChart(x) + ' · 概率密度 ' + (d === null ? '—' : formatChart(d));
-    tooltip.style.left = Math.max(8, Math.min(width - 220, event.clientX - rect.left + 12)) + 'px';
+    const densities = curveSpecs().map((curve) =>
+      curve.name + '密度 ' + formatChart(density(x, curve.sigma)));
+    tooltip.textContent = '尺寸 ' + formatChart(x)
+      + (densities.length ? ' · ' + densities.join(' · ') : ' · 概率密度 —');
+    tooltip.style.left = Math.max(8, Math.min(width - 300, event.clientX - rect.left + 12)) + 'px';
     tooltip.style.top = Math.max(6, Math.min(height - 34, event.clientY - rect.top - 32)) + 'px';
     draw();
   }
@@ -543,6 +563,8 @@ function resetSave() {
 function clearResults() {
   $('rows').querySelectorAll('.tol-row-value').forEach((cell) => { cell.textContent = '—'; });
   ['sumMean', 'sumMax', 'sumMin'].forEach((id) => { $(id).textContent = '—'; });
+  latestResult = null;
+  updateResultLimitStatus();
   chartView.data = null;
   $('saveBtn').disabled = true;
   resetSave();
@@ -683,11 +705,30 @@ function readRows() {
   }));
 }
 
+function updateResultLimitStatus() {
+  ['sumMax', 'sumMin'].forEach((id) => $(id).classList.remove('out-of-limit'));
+  if (!latestResult) return;
+
+  const rawMax = $('limitMax').value.trim();
+  const rawMin = $('limitMin').value.trim();
+  const max = rawMax === '' ? null : Number(rawMax);
+  const min = rawMin === '' ? null : Number(rawMin);
+  const maxOk = max !== null && Number.isFinite(max);
+  const minOk = min !== null && Number.isFinite(min);
+  if (maxOk && minOk && max <= min) return;
+
+  const qualified = (value) => (!maxOk || value <= max) && (!minOk || value >= min);
+  $('sumMax').classList.toggle('out-of-limit', !qualified(latestResult.total.max));
+  $('sumMin').classList.toggle('out-of-limit', !qualified(latestResult.total.min));
+}
+
 function renderResult(result) {
+  latestResult = result;
   const total = result.total;
   $('sumMean').textContent = formatValue(total.mean);
   $('sumMax').textContent = formatValue(total.max);
   $('sumMin').textContent = formatValue(total.min);
+  updateResultLimitStatus();
 
   const rows = Array.from($('rows').querySelectorAll('tr.tol-data-row'));
   result.items.forEach((item, index) => {
@@ -767,9 +808,11 @@ function updateLimits() {
   if (maxOk && minOk && max <= min) {
     showStatus('允许最大值必须大于允许最小值。', true);
     chartView.setLimits({ min: null, max: null });
+    updateResultLimitStatus();
     return;
   }
   chartView.setLimits({ min: minOk ? min : null, max: maxOk ? max : null });
+  updateResultLimitStatus();
 }
 
 $('addBtn').addEventListener('click', () => {
