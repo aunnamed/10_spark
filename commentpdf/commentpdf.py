@@ -7,16 +7,18 @@
     3. 在灯箱里批注（方框 / 圆 / 箭头 / 铅笔 / 文字，可调线宽、线色、
        字高、字色、底色和透明度，支持选中拖动、缩放、复制粘贴与删除），
        操作与 diffpdf 完全一致；
-    4. 保存时前端把“页 → 批注”的 JSON 发回服务端，由本模块按归一化坐标
-       在原始 PDF 上画矢量图元，输出 <原名>_annotated.pdf。
+    4. 保存时前端用灯箱同一套 canvas 绘制函数把每页批注重绘成透明 PNG，
+       服务端把图片整页盖到原始 PDF 上，输出 <原名>_annotated.pdf，
+       与网页所见保持一致。
 
 批注坐标一律用“相对页面的 0~1 比例”存储，线宽与字号按页面宽度的千分比
 存储，字段名与 diffpdf 的灯箱一致（color / lw / fs / bg / bgA）。
+导出图片按 300 DPI 栅格化，页宽上限 3600 px，避免大图纸占用过多内存。
 """
 
 from __future__ import annotations
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 import base64
 import html
@@ -146,7 +148,17 @@ CB_SCRIPT = r"""<script>
     toast.t = setTimeout(function () { el.classList.remove('on'); }, hold || 2400);
   }
 
-  // 灯箱按图片 id 存批注，这里换算成 {文件序号: {页码: [批注]}} 交给后端
+  // 每页用灯箱同一套绘制函数重绘成透明 PNG，后端整页贴图，保证与网页所见一致
+  function snapshot(img, list) {
+    var wPt = parseFloat(img.getAttribute('data-w'));
+    var hPt = parseFloat(img.getAttribute('data-h'));
+    if (!(wPt > 0) || !(hPt > 0)) { return ''; }
+    var W = Math.min(3600, Math.max(1, Math.round(wPt * 300 / 72)));
+    var H = Math.max(1, Math.round(W * hPt / wPt));
+    return window.LB_SNAPSHOT(list, W, H);
+  }
+
+  // 灯箱按图片 id 存批注，这里换算成 {文件序号: {页码: "data:image/png;base64,…"}} 交给后端
   function collect(items) {
     var byFile = {}, out = [];
     Array.prototype.forEach.call(document.querySelectorAll('img.zm'), function (img) {
@@ -155,7 +167,13 @@ CB_SCRIPT = r"""<script>
       var file = parseInt(img.getAttribute('data-f'), 10);
       var page = parseInt(img.getAttribute('data-p'), 10);
       if (file !== file || page !== page) { return; }
-      (byFile[file] = byFile[file] || {})[page] = list;
+      try {
+        var png = snapshot(img, list);
+        if (png) { (byFile[file] = byFile[file] || {})[page] = png; }
+      } catch (err) {
+        // 单页导出失败就跳过该页，其余页照常保存
+        if (window.console) { console.warn('导出第 ' + (page + 1) + ' 页批注失败', err); }
+      }
     });
     Object.keys(byFile).forEach(function (file) {
       out.push({ index: Number(file), pages: byFile[file] });
@@ -388,147 +406,30 @@ def _default_name(pdfs: Sequence[Path]) -> str:
 # 把批注写回 PDF
 # ---------------------------------------------------------------------------
 
-def _rgb(value, fallback=(0.91, 0.21, 0.18)) -> tuple[float, float, float]:
-    text = str(value or "").strip().lstrip("#")
-    if len(text) == 3:
-        text = "".join(char * 2 for char in text)
-    if len(text) != 6:
-        return fallback
-    try:
-        return tuple(int(text[index:index + 2], 16) / 255 for index in (0, 2, 4))
-    except ValueError:
-        return fallback
-
-
-def _num(value, default: float = 0.0) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return default
-    return number if number == number else default   # 过滤 NaN
-
-
-def _clamp01(value: float) -> float:
-    return 0.0 if value < 0 else (1.0 if value > 1 else value)
-
-
-def _font():
-    """中文优先；字体缺失时退回内置拉丁字体，保证不中断导出。"""
-    for name in ("china-s", "helv"):
-        try:
-            return pymupdf.Font(name)
-        except Exception:
-            continue
-    return None
-
-
-def _draw_text(page, shape, item: dict, width: float, height: float) -> None:
-    text = str(item.get("text") or "").strip()
-    if not text:
-        return
-    # fs 与 diffpdf 灯箱一致：以 1000 px 页宽为基准的字高
-    size = max(4.0, _num(item.get("fs"), 20.0) / 1000 * width)
-    color = _rgb(item.get("color"), (0.91, 0.21, 0.18))
-    back = str(item.get("bg") or "").strip()
-    alpha = _clamp01(_num(item.get("bgA"), 1.0))
-    x = _clamp01(_num(item.get("x0"))) * width
-    y = _clamp01(_num(item.get("y0"))) * height
-    font = _font()
-
-    lines = text.split("\n")
-    line_h = size * 1.28
-    if font is not None:
-        text_w = max(font.text_length(line, fontsize=size) or 0 for line in lines)
-    else:
-        text_w = max(len(line) for line in lines) * size * 0.6
-    if back and alpha > 0.01:      # 没设底色就只写字，不画白底
-        box = pymupdf.Rect(x - size * 0.18, y - size * 0.12,
-                           x + max(text_w, size * 0.6) + size * 0.18,
-                           y + line_h * len(lines) + size * 0.12)
-        shape.draw_rect(box)
-        shape.finish(color=None, fill=_rgb(back, (1.0, 1.0, 1.0)), fill_opacity=alpha)
-
-    if font is None:
-        return
-    writer = pymupdf.TextWriter(page.rect)
-    for index, line in enumerate(lines):
-        writer.append((x, y + size * 0.88 + index * line_h), line,
-                      font=font, fontsize=size)
-    writer.write_text(page, color=color)
-
-
-def _draw_item(page, item: dict, width: float, height: float) -> None:
-    kind = str(item.get("t") or "")
-    color = _rgb(item.get("color"), (0.91, 0.21, 0.18))
-    # lw 与 diffpdf 灯箱一致：以 1000 px 页宽为基准的线宽
-    line_w = max(0.4, _num(item.get("lw"), 3.0) / 1000 * width)
-    shape = page.new_shape()
-
-    if kind in ("rect", "ellipse", "arrow"):
-        x0 = _clamp01(_num(item.get("x0"))) * width
-        y0 = _clamp01(_num(item.get("y0"))) * height
-        x1 = _clamp01(_num(item.get("x1"))) * width
-        y1 = _clamp01(_num(item.get("y1"))) * height
-        rect = pymupdf.Rect(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
-        if kind == "rect":
-            shape.draw_rect(rect)
-            shape.finish(color=color, width=line_w)
-        elif kind == "ellipse":
-            shape.draw_oval(rect)
-            shape.finish(color=color, width=line_w)
-        else:
-            start, end = pymupdf.Point(x0, y0), pymupdf.Point(x1, y1)
-            shape.draw_line(start, end)
-            shape.finish(color=color, width=line_w, lineCap=1)
-            # 箭头头部用实心三角，长度随线宽自适应
-            dx, dy = end.x - start.x, end.y - start.y
-            length = (dx * dx + dy * dy) ** 0.5
-            if length > 0.01:
-                ux, uy = dx / length, dy / length
-                head = max(line_w * 3.6, width * 0.014)
-                left = pymupdf.Point(end.x - ux * head - uy * head * 0.38,
-                                     end.y - uy * head + ux * head * 0.38)
-                right = pymupdf.Point(end.x - ux * head + uy * head * 0.38,
-                                      end.y - uy * head - ux * head * 0.38)
-                shape.draw_polyline([end, left, right])
-                shape.finish(color=color, fill=color, closePath=True)
-    elif kind == "path":
-        points = []
-        for point in item.get("pts") or []:
-            if isinstance(point, (list, tuple)) and len(point) >= 2:
-                points.append(pymupdf.Point(_clamp01(_num(point[0])) * width,
-                                            _clamp01(_num(point[1])) * height))
-        if len(points) >= 2:
-            shape.draw_polyline(points)
-            shape.finish(color=color, width=line_w, lineCap=1, lineJoin=1)
-    elif kind == "text":
-        _draw_text(page, shape, item, width, height)
-
-    shape.commit(overlay=True)
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 def annotate_pdf(src: Path, dest: Path, pages: dict) -> int:
-    """把 {页码: [批注]} 画到 src 上另存为 dest，返回批注过的页数。"""
+    """把 {页码: PNG 字节} 整页盖到 src 上另存为 dest，返回批注过的页数。"""
     try:
         doc = pymupdf.open(src)
     except Exception as exc:
         raise RuntimeError(f"无法打开 PDF：{src.name}（{exc}）") from exc
     drawn = 0
     try:
-        for raw_page, items in pages.items():
+        for raw_page, image in pages.items():
             try:
                 index = int(raw_page)
             except (TypeError, ValueError):
                 continue
-            if not 0 <= index < doc.page_count or not isinstance(items, list):
+            if not 0 <= index < doc.page_count:
+                continue
+            data = bytes(image) if isinstance(image, (bytes, bytearray)) else b""
+            if not data.startswith(PNG_MAGIC):
                 continue
             page = doc[index]
-            width, height = page.rect.width, page.rect.height
-            for item in items:
-                if isinstance(item, dict):
-                    _draw_item(page, item, width, height)
-            if items:
-                drawn += 1
+            page.insert_image(page.rect, stream=data, overlay=True)
+            drawn += 1
         if drawn == 0:
             raise ValueError("没有可写入的批注。")
         doc.save(str(dest), garbage=1, deflate=True)

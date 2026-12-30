@@ -2,11 +2,29 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import time
 from pathlib import Path
 
 import webcore
 import commentpdf as core
+
+PNG_PREFIX = "data:image/png;base64,"
+MAX_IMAGE_BYTES = 32 * 1024 * 1024
+
+
+def _decode_png(value) -> bytes | None:
+    """只接受浏览器导出的 PNG dataURL，解码异常或超限时返回 None。"""
+    if not isinstance(value, str) or not value.startswith(PNG_PREFIX):
+        return None
+    try:
+        data = base64.b64decode(value[len(PNG_PREFIX):], validate=True)
+    except (ValueError, binascii.Error):
+        return None
+    if not data.startswith(core.PNG_MAGIC) or len(data) > MAX_IMAGE_BYTES:
+        return None
+    return data
 
 # 批注令牌 -> 参与本次批注的 PDF；保存时只允许写回这里登记过的文件
 _REGISTRY: dict[str, dict] = {}
@@ -87,9 +105,22 @@ def _save(payload: dict) -> dict:
             pages = entry.get("pages")
             if not isinstance(pages, dict) or not pages:
                 continue
+            images: dict[int, bytes] = {}
+            for raw_page, value in pages.items():
+                try:
+                    page_no = int(raw_page)
+                except (TypeError, ValueError):
+                    continue
+                if page_no < 0:
+                    continue
+                data = _decode_png(value)
+                if data is not None:
+                    images[page_no] = data
+            if not images:
+                continue
             source = Path(state["files"][index])
             dest = core.unique_path(source.with_name(f"{source.stem}_annotated.pdf"))
-            core.annotate_pdf(source, dest, pages)
+            core.annotate_pdf(source, dest, images)
             outputs.append(dest)
 
     if not outputs:

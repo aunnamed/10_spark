@@ -585,14 +585,6 @@ table.plain tr:last-child td { border-bottom: 0; }
   transition: border-color .15s, transform .15s, box-shadow .15s;
   animation: rise .5s cubic-bezier(.22, .75, .35, 1) backwards;
 }
-.cards .module-card:nth-child(1) { animation-delay: .03s; }
-.cards .module-card:nth-child(2) { animation-delay: .07s; }
-.cards .module-card:nth-child(3) { animation-delay: .11s; }
-.cards .module-card:nth-child(4) { animation-delay: .15s; }
-.cards .module-card:nth-child(5) { animation-delay: .19s; }
-.cards .module-card:nth-child(6) { animation-delay: .23s; }
-.cards .module-card:nth-child(7) { animation-delay: .27s; }
-.cards .module-card:nth-child(8) { animation-delay: .31s; }
 .module-card:hover {
   border-color: var(--accent);
   transform: translateY(-3px);

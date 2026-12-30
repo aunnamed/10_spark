@@ -2096,6 +2096,16 @@ LIGHTBOX = r"""<div id='lb' role='dialog' aria-modal='true' aria-label='图片�
     return '';
   });
 
+  // 批注导出成 PDF 时用同一套 drawItem 在离屏画布上重绘，保证与网页所见一致
+  window.LB_SNAPSHOT = function (items, W, H) {
+    var c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(W));
+    c.height = Math.max(1, Math.round(H));
+    var g = c.getContext('2d');
+    (items || []).forEach(function (it) { drawItem(g, it, c.width, c.height); });
+    return c.toDataURL('image/png');
+  };
+
   /* ------------------------------------------------ 启动 */
   buildSwatches();
   setShape('rect');
